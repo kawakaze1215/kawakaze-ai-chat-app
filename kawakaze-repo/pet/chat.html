@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>江风</title>
+<style>
+:root {
+  --bg: #d9ebf2;
+  --bg-deep: #c4dfec;
+  --bubble-her: #f4fbfe;
+  --bubble-me: #bde0ef;
+  --ink: #223d4f;
+  --sub: #5f8499;
+  --btn: #7faec8;
+  --btn-hover: #6599b5;
+  --line: rgba(42, 72, 92, 0.12);
+  --input-bg: #f3fafe;
+  --shadow: 0 2px 10px rgba(34, 61, 79, 0.08);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  height: 100%; overflow: hidden;
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  background: var(--bg); color: var(--ink);
+  user-select: none;
+}
+.app {
+  display: flex; flex-direction: column; height: 100%;
+  border: 1px solid rgba(42, 72, 92, 0.16);
+}
+
+/* 顶部栏（可拖动） */
+.topbar {
+  -webkit-app-region: drag;
+  display: flex; flex-direction: column; align-items: stretch;
+  padding: 10px 12px 9px 16px;
+  background: linear-gradient(180deg, #cbe4f0 0%, var(--bg-deep) 100%);
+  border-bottom: 1px solid var(--line);
+  gap: 7px;
+}
+.topbar-main {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+.title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.name { font-size: 15px; font-weight: 600; letter-spacing: 0.5px; }
+.pill {
+  font-size: 11px; padding: 1px 8px; border-radius: 999px;
+  background: rgba(244, 251, 254, 0.72); color: var(--ink);
+  border: 1px solid rgba(42, 72, 92, 0.12);
+}
+.subline {
+  -webkit-app-region: no-drag;
+  user-select: text;
+  font-size: 12px; line-height: 1.5; color: #365a70;
+  background: rgba(244, 251, 254, 0.52);
+  border: 1px solid rgba(42, 72, 92, 0.08);
+  border-radius: 9px;
+  padding: 5px 10px;
+  white-space: normal; word-break: break-word;
+  max-height: 88px; overflow-y: auto;
+}
+.subline::-webkit-scrollbar { width: 4px; }
+.subline::-webkit-scrollbar-thumb {
+  background: rgba(42, 72, 92, 0.18); border-radius: 999px;
+}
+.subline::-webkit-scrollbar-track { background: transparent; }
+.actions {
+  -webkit-app-region: no-drag;
+  display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+}
+.tbtn {
+  border: 1px solid rgba(42, 72, 92, 0.13);
+  background: rgba(244, 251, 254, 0.65);
+  color: var(--ink); border-radius: 8px;
+  padding: 5px 9px; font-size: 12px; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.tbtn:hover { background: #f4fbfe; border-color: rgba(42, 72, 92, 0.25); }
+.tbtn.on { background: var(--btn); color: #fff; border-color: transparent; }
+.tbtn.on:hover { background: var(--btn-hover); }
+.wbtn {
+  width: 28px; height: 28px; border: none; border-radius: 7px;
+  background: transparent; color: var(--ink); font-size: 14px;
+  cursor: pointer; display: grid; place-items: center;
+}
+.wbtn:hover { background: rgba(42, 72, 92, 0.10); }
+.wbtn.close:hover { background: #d96b6b; color: #fff; }
+
+/* 聊天区 */
+#chat {
+  flex: 1; overflow-y: auto; padding: 14px 14px 10px;
+  display: flex; flex-direction: column; gap: 6px;
+  user-select: text;
+}
+#chat::-webkit-scrollbar { width: 6px; }
+#chat::-webkit-scrollbar-thumb {
+  background: rgba(42, 72, 92, 0.18); border-radius: 999px;
+}
+#chat::-webkit-scrollbar-track { background: transparent; }
+
+.msg-row { display: flex; flex-direction: column; max-width: 82%; }
+.msg-row.user { align-self: flex-end; align-items: flex-end; }
+.msg-row.assistant { align-self: flex-start; align-items: flex-start; }
+
+.bubble {
+  padding: 9px 13px; font-size: 14px; line-height: 1.58;
+  word-break: break-word; white-space: pre-wrap;
+  box-shadow: var(--shadow);
+}
+.msg-row.user .bubble {
+  background: var(--bubble-me); color: var(--ink);
+  border-radius: 15px 15px 4px 15px;
+  border: 1px solid rgba(42, 72, 92, 0.08);
+}
+.msg-row.assistant .bubble {
+  background: var(--bubble-her); color: var(--ink);
+  border-radius: 15px 15px 15px 4px;
+  border: 1px solid rgba(42, 72, 92, 0.08);
+}
+.meta {
+  font-size: 10px; color: var(--sub); margin: 2px 6px 0;
+  opacity: 0.85;
+}
+.sysline {
+  align-self: center; font-size: 11px; color: var(--sub);
+  background: rgba(255, 255, 255, 0.42);
+  padding: 3px 10px; border-radius: 999px; margin: 4px 0;
+}
+.thinking {
+  align-self: flex-start; font-size: 13px; color: var(--sub);
+  padding: 6px 12px; background: rgba(244, 251, 254, 0.65);
+  border-radius: 14px; letter-spacing: 2px;
+}
+
+/* 输入区 */
+.composer {
+  display: flex; align-items: flex-end; gap: 8px;
+  padding: 10px 12px; background: var(--bg-deep);
+  border-top: 1px solid var(--line);
+}
+#inp {
+  flex: 1; resize: none; min-height: 38px; max-height: 120px;
+  padding: 9px 12px; border-radius: 12px;
+  border: 1px solid rgba(42, 72, 92, 0.14);
+  background: var(--input-bg); color: var(--ink);
+  font: 14px/1.45 "Microsoft YaHei UI", system-ui, sans-serif;
+  outline: none; overflow-y: hidden;
+}
+#inp::-webkit-scrollbar { width: 5px; }
+#inp::-webkit-scrollbar-thumb {
+  background: rgba(42, 72, 92, 0.18); border-radius: 999px;
+}
+#inp::-webkit-scrollbar-track { background: transparent; }
+#inp:focus { border-color: var(--btn); background: #fff; }
+#inp::placeholder { color: #87a6b8; }
+#sendBtn {
+  height: 38px; padding: 0 16px; border: none; border-radius: 11px;
+  background: var(--btn); color: #fff; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background 0.15s, opacity 0.15s;
+}
+#sendBtn:hover { background: var(--btn-hover); }
+#sendBtn:disabled { opacity: 0.45; cursor: default; }
+#imgBtn {
+  width: 36px; height: 38px; border: 1px solid rgba(42, 72, 92, 0.14);
+  border-radius: 11px; background: rgba(244, 251, 254, 0.85);
+  color: var(--ink); font-size: 16px; cursor: pointer;
+  display: grid; place-items: center; flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+#imgBtn:hover { background: #fff; border-color: var(--btn); }
+#imgBtn:disabled { opacity: 0.45; cursor: default; }
+
+/* 待发图片预览条 */
+.img-preview-bar {
+  display: none; align-items: center; gap: 10px;
+  padding: 7px 14px; background: rgba(235, 247, 252, 0.96);
+  border-top: 1px solid var(--line);
+}
+.img-preview-bar.show { display: flex; }
+.img-preview-thumb {
+  width: 46px; height: 46px; object-fit: cover; border-radius: 8px;
+  border: 1px solid rgba(42, 72, 92, 0.16); background: #fff;
+}
+.img-preview-info { flex: 1; min-width: 0; font-size: 12px; color: var(--sub); }
+.img-preview-name {
+  color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.img-preview-clear {
+  width: 24px; height: 24px; border: none; border-radius: 50%;
+  background: rgba(42, 72, 92, 0.10); color: var(--ink);
+  cursor: pointer; font-size: 12px; flex-shrink: 0;
+}
+.img-preview-clear:hover { background: #d96b6b; color: #fff; }
+
+/* 气泡内嵌图片与大图灯箱 */
+.chat-img {
+  display: block; max-width: 220px; max-height: 220px;
+  border-radius: 10px; cursor: zoom-in; object-fit: cover;
+  border: 1px solid rgba(42, 72, 92, 0.10);
+}
+.chat-img + .chat-caption { margin-top: 6px; }
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 70; display: none;
+  align-items: center; justify-content: center;
+  background: rgba(217, 235, 242, 0.86);
+  border: 2px dashed var(--btn); color: var(--ink);
+  font-size: 15px; font-weight: 600; pointer-events: none;
+}
+.drop-overlay.show { display: flex; }
+.lightbox {
+  position: fixed; inset: 0; z-index: 95; display: none;
+  align-items: center; justify-content: center;
+  background: rgba(15, 25, 34, 0.82); cursor: zoom-out;
+}
+.lightbox.open { display: flex; }
+.lightbox img {
+  max-width: 92vw; max-height: 90vh; border-radius: 10px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+/* 连发防抖提示条 */
+.debounce-bar {
+  display: none; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 14px;
+  background: rgba(232, 245, 251, 0.92);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px; color: var(--sub);
+}
+.debounce-bar.show { display: flex; }
+.debounce-hint {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.debounce-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--btn); flex-shrink: 0;
+  animation: debouncePulse 1.3s ease-in-out infinite;
+}
+@keyframes debouncePulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+.debounce-send {
+  border: 1px solid rgba(42, 72, 92, 0.16);
+  background: rgba(244, 251, 254, 0.88);
+  color: var(--ink); border-radius: 999px;
+  padding: 2px 10px; font-size: 11px; cursor: pointer;
+  flex-shrink: 0; transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.debounce-send:hover {
+  background: var(--btn); color: #fff; border-color: transparent;
+}
+.debounce-send:disabled { opacity: 0.45; cursor: default; }
+
+/* 状态微条 */
+.statusbar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 3px 14px 5px; background: var(--bg-deep);
+  font-size: 11px; color: var(--sub);
+}
+.linkbtn {
+  background: none; border: none; color: var(--sub); font-size: 11px;
+  cursor: pointer; text-decoration: underline; padding: 0;
+}
+.linkbtn:hover { color: var(--ink); }
+
+/* 记忆抽屉 */
+.drawer-mask {
+  position: fixed; inset: 0; background: rgba(24, 42, 54, 0.28);
+  display: none; justify-content: flex-end; z-index: 50;
+}
+.drawer-mask.open { display: flex; }
+.drawer {
+  width: 86%; max-width: 400px; height: 100%;
+  background: #eaf5fa; box-shadow: -6px 0 24px rgba(24, 42, 54, 0.18);
+  display: flex; flex-direction: column;
+}
+.drawer-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 12px 14px; background: var(--bg-deep);
+  border-bottom: 1px solid var(--line);
+}
+.tabs {
+  display: flex; gap: 4px; padding: 8px 10px; background: #dfeff6;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  flex: 1; border: none; border-radius: 8px; padding: 6px 4px;
+  font-size: 12px; background: transparent; color: var(--sub); cursor: pointer;
+}
+.tab.active { background: #fff; color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.drawer-body {
+  flex: 1; overflow-y: auto; padding: 12px; display: flex;
+  flex-direction: column; gap: 8px; user-select: text;
+}
+.card {
+  background: var(--bubble-her); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 11px; font-size: 12.5px; line-height: 1.5;
+}
+.card-sub { font-size: 11px; color: var(--sub); margin-top: 3px; }
+.tag-warn { color: #b95a36; font-weight: 600; }
+
+/* 弹窗（退出选择 / API Key） */
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(24, 42, 54, 0.34);
+  display: none; align-items: center; justify-content: center; z-index: 80;
+}
+.modal-mask.open { display: flex; }
+.modal {
+  width: 344px; max-width: 92vw; background: #edf7fb; border-radius: 14px;
+  padding: 18px; border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(24, 42, 54, 0.22);
+}
+.modal h3 { font-size: 15px; margin-bottom: 6px; }
+.modal p { font-size: 12px; color: var(--sub); line-height: 1.5; margin-bottom: 12px; }
+.modal label.field-label {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 5px;
+}
+.badge-req {
+  font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+  background: rgba(185, 90, 54, 0.12); color: #b95a36;
+}
+.badge-opt {
+  font-size: 10.5px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
+  background: rgba(42, 72, 92, 0.08); color: var(--sub);
+}
+.field-hint {
+  font-size: 11px; color: var(--sub); line-height: 1.45;
+  margin: -6px 0 10px;
+}
+.check-row {
+  display: none; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--sub); margin: -4px 0 10px; cursor: pointer;
+}
+.check-row input { width: auto; margin: 0; }
+.modal-err {
+  display: none; font-size: 11.5px; color: #b95a36; margin-bottom: 10px;
+}
+.modal input {
+  width: 100%; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid rgba(42, 72, 92, 0.2); background: #fff;
+  margin-bottom: 10px; font-size: 13px; outline: none;
+}
+.modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.toast {
+  position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+  background: rgba(34, 61, 79, 0.88); color: #fff; font-size: 12px;
+  padding: 6px 14px; border-radius: 999px; opacity: 0;
+  pointer-events: none; transition: opacity 0.2s; z-index: 90;
+}
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="topbar-main">
+      <div class="title-row">
+        <span class="name">江风</span>
+        <span class="pill" id="emoPill">平静</span>
+      </div>
+      <div class="actions">
+        <button class="tbtn" id="petBtn" title="开关 Live2D 桌宠">桌宠</button>
+        <button class="tbtn" id="memBtn" title="查看画像与记忆库">记忆</button>
+        <button class="wbtn" id="minBtn" title="最小化">─</button>
+        <button class="wbtn close" id="closeBtn" title="关闭">✕</button>
+      </div>
+    </div>
+    <div class="subline" id="stateNote">连接核心中…</div>
+  </div>
+
+  <div id="chat"></div>
+
+  <div class="debounce-bar" id="debounceBar" aria-live="polite">
+    <span class="debounce-hint">
+      <span class="debounce-dot"></span>
+      <span id="debounceText">正在等你补充…</span>
+    </span>
+    <button class="debounce-send" id="flushBtn" type="button">立即发送</button>
+  </div>
+
+  <div class="img-preview-bar" id="imgPreviewBar">
+    <img class="img-preview-thumb" id="imgPreviewThumb" alt="">
+    <div class="img-preview-info">
+      <div class="img-preview-name" id="imgPreviewName">已选图片</div>
+      <div>可附一句话直接发给江风</div>
+    </div>
+    <button class="img-preview-clear" id="imgPreviewClear" type="button" title="取消图片">✕</button>
+  </div>
+
+  <div class="composer">
+    <input type="file" id="imgFile" accept="image/*" style="display:none;">
+    <button id="imgBtn" type="button" title="发图给江风（也可直接 Ctrl+V 贴截图或拖图进来）">🖼️</button>
+    <textarea id="inp" rows="1" placeholder="说点什么…（Ctrl+V 贴图 / Enter 发送）" title="Enter 发送（支持连发合并），Ctrl+Enter 立即发送，Shift+Enter 换行，Ctrl+V 贴图"></textarea>
+    <button id="sendBtn">发送</button>
+  </div>
+  <div class="statusbar">
+    <span id="modeLabel">初始化…</span>
+    <div style="display:flex;gap:10px;">
+      <button class="linkbtn" id="keyLink" style="display:none;">配置 API Key</button>
+      <button class="linkbtn" id="mobileLink" style="display:none;">复制手机端链接</button>
+    </div>
+  </div>
+</div>
+
+<!-- 记忆抽屉 -->
+<div class="drawer-mask" id="memMask">
+  <div class="drawer">
+    <div class="drawer-head">
+      <strong id="memTitle">记忆库</strong>
+      <button class="wbtn" id="memClose">✕</button>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-tab="profiles">画像</button>
+      <button class="tab" data-tab="episodic">情景记忆</button>
+      <button class="tab" data-tab="solitary">独处</button>
+      <button class="tab" data-tab="interests">小兴趣</button>
+    </div>
+    <div class="drawer-body" id="memBody"></div>
+  </div>
+</div>
+
+<!-- 退出/托盘选择弹窗 -->
+<div class="modal-mask" id="closeMask">
+  <div class="modal">
+    <h3>退出程序，还是收进托盘？</h3>
+    <p>收进托盘后她会继续在后台，到点会来找你（退出前会自动做收尾蒸馏）。</p>
+    <div class="modal-btns">
+      <button class="tbtn" id="actHide">收进托盘</button>
+      <button class="tbtn on" id="actQuit">退出程序</button>
+    </div>
+  </div>
+</div>
+
+<!-- API Key 配置弹窗 -->
+<div class="modal-mask" id="keyMask">
+  <div class="modal">
+    <h3>配置 API Key</h3>
+    <p>所有密钥仅保存在本机并用 Windows 账户 DPAPI 加密，不会上传到任何第三方。</p>
+    <label class="field-label" for="keyInp">
+      <span>DeepSeek API Key</span>
+      <span class="badge-req">必填</span>
+    </label>
+    <input id="keyInp" type="password" placeholder="sk-...（必填，用于对话与记忆）" autocomplete="off">
+    <label class="field-label" for="visionKeyInp">
+      <span>火山方舟 API Key</span>
+      <span class="badge-opt" id="visionStatusTag">选填 · 看图</span>
+    </label>
+    <input id="visionKeyInp" type="password" placeholder="ark-...（选填，不填则禁用看图）" autocomplete="off">
+    <div class="field-hint">不填火山 API Key 将自动禁用看图功能，纯文字聊天与桌宠不受影响；之后随时可点底部「API 设置」补填。</div>
+    <label class="check-row" id="clearVisionRow">
+      <input type="checkbox" id="clearVisionChk">
+      <span>清除已保存的火山 Key（禁用看图功能）</span>
+    </label>
+    <div class="modal-err" id="keyErr"></div>
+    <div class="modal-btns">
+      <button class="tbtn" id="keyCancel">取消</button>
+      <button class="tbtn on" id="keySave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="drop-overlay" id="dropOverlay">松手把图片发给江风</div>
+<div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
+<div class="toast" id="toast"></div>
+<script src="chat.js"></script>
+</body>
+</html>

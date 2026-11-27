@@ -1,0 +1,21 @@
+{
+    "name": "kawakaze-pet-shell",
+    "version": "1.0.0",
+    "description": "Transparent Live2D desktop pet + chat window shell for the Kawakaze local companion.",
+    "main": "unified.js",
+    "scripts": {
+        "start": "electron ."
+    },
+    "keywords": [
+        "live2d",
+        "electron",
+        "desktop-pet",
+        "companion"
+    ],
+    "author": "",
+    "license": "UNLICENSED",
+    "type": "commonjs",
+    "dependencies": {
+        "electron": "^45.3.2"
+    }
+}

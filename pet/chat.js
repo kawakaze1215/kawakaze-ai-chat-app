@@ -10,6 +10,15 @@ const emoPill = $('emoPill');
 const stateNote = $('stateNote');
 const modeLabel = $('modeLabel');
 const petBtn = $('petBtn');
+const stageBtn = $('stageBtn');
+const stagePane = $('stagePane');
+const stageFrameWrap = $('stageFrameWrap');
+const stageFrame = $('stageFrame');
+const stageEmoPill = $('stageEmoPill');
+const stageStateNote = $('stageStateNote');
+const skyCanvas = $('skyCanvas');
+const weatherBadge = $('weatherBadge');
+const appRoot = document.querySelector('.app');
 const mobileLink = $('mobileLink');
 const keyLink = $('keyLink');
 const debounceBar = $('debounceBar');
@@ -329,28 +338,463 @@ function setBusy(on) {
 }
 
 function updateHeaderState(d) {
-  if (d.emotion) emoPill.textContent = d.emotion;
+  if (d.emotion) {
+    emoPill.textContent = d.emotion;
+    if (stageEmoPill) stageEmoPill.textContent = d.emotion;
+  }
   if (d.state_text !== undefined) {
-    const label = d.fsm_state === 'THINKING' ? '在想措辞…'
+    const rawState = d.fsm_state === 'THINKING' ? '在想措辞…'
       : d.fsm_state === 'TALKING' ? '在说话…'
       : d.fsm_state === 'SLEEP' ? '睡着了'
-      : (d.state_text ? '此刻：' + d.state_text : '平静');
-    stateNote.textContent = label;
-    stateNote.title = label;
+      : (d.state_text || '平静');
+    const topLabel = (d.fsm_state === 'THINKING' || d.fsm_state === 'TALKING' || d.fsm_state === 'SLEEP' || !d.state_text)
+      ? rawState
+      : ('此刻：' + d.state_text);
+    stateNote.textContent = topLabel;
+    stateNote.title = topLabel;
+    if (stageStateNote) {
+      stageStateNote.textContent = rawState;
+      stageStateNote.title = rawState;
+    }
   }
 }
 
 function updatePetButton(on) {
+  if (!petBtn) return;
   petBtn.textContent = on ? '桌宠：开' : '桌宠：关';
   petBtn.classList.toggle('on', !!on);
 }
 
+/* ---- 内置 Live2D 立绘舞台桥接（表情 / 真口型 / 窥屏斜瞄 / 跨区余光 / 省电休眠） ---- */
+let stageOn = (() => {
+  try { return localStorage.getItem('kawakaze_stage_on') !== '0'; }
+  catch (_e) { return true; }
+})();
+let stageReady = false;
+let stageStreamedLip = false;
+const latestStageState = { emotion: 'calm', talking: false, sleeping: false };
+
+function postToStage(msg) {
+  if (!stageFrame || !stageFrame.contentWindow) return;
+  try {
+    stageFrame.contentWindow.postMessage(msg, location.origin);
+  } catch (_e) {}
+}
+
+function syncStageState(d) {
+  if (!d) return;
+  if (d.live2d_emotion) latestStageState.emotion = d.live2d_emotion;
+  if (typeof d.talking === 'boolean') latestStageState.talking = d.talking;
+  if (typeof d.sleeping === 'boolean') latestStageState.sleeping = d.sleeping;
+  if (stageReady) {
+    postToStage({
+      type: 'state',
+      emotion: latestStageState.emotion,
+      talking: latestStageState.talking,
+      sleeping: latestStageState.sleeping,
+    });
+  }
+}
+
+function applyStageVisibility(on, resizeWin) {
+  stageOn = !!on;
+  try { localStorage.setItem('kawakaze_stage_on', stageOn ? '1' : '0'); } catch (_e) {}
+  if (appRoot) appRoot.classList.toggle('stage-collapsed', !stageOn);
+  if (stageBtn) {
+    stageBtn.textContent = stageOn ? '立绘：开' : '立绘：关';
+    stageBtn.classList.toggle('on', stageOn);
+  }
+  if (resizeWin && window.kawakaze && window.kawakaze.setStageMode) {
+    window.kawakaze.setStageMode(stageOn);
+  }
+  postToStage({ type: 'pause', paused: !stageOn || document.hidden });
+  syncSkyRunning();
+  if (stageOn) {
+    setTimeout(() => postToStage({ type: 'relayout' }), 180);
+  }
+}
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin) return;
+  if (ev.data && ev.data.type === 'stage_ready') {
+    stageReady = true;
+    syncStageState(latestStageState);
+    postToStage({ type: 'pause', paused: !stageOn || document.hidden });
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  postToStage({ type: 'pause', paused: !stageOn || document.hidden });
+  syncSkyRunning();
+});
+
+/* ---- 画框动态天空与天气可视化（时间弧线日月 + 星点 + 软云 + 雨丝 + 飘雪 + 柔雾） ---- */
+const SKY_PREVIEWS = [
+  null,
+  { label: '试看 · 晨晴', hour: 7.5,  kind: 'clear',  desc: '晨晴' },
+  { label: '试看 · 午晴', hour: 12.5, kind: 'clear',  desc: '午晴' },
+  { label: '试看 · 黄昏多云', hour: 17.75, kind: 'cloudy', desc: '多云' },
+  { label: '试看 · 下雨', hour: 15.0, kind: 'rain',   desc: '小雨' },
+  { label: '试看 · 雪夜', hour: 22.0, kind: 'snow',   desc: '小雪' },
+];
+let skyPreviewIdx = 0;
+let liveWeather = null;
+let skyRafId = 0;
+let skyLastTs = 0;
+let skyThemeKey = '';
+let skyFlashAlpha = 0;
+let skyNextFlashIn = 6;
+
+const skyClouds = [
+  { x: 0.14, y: 0.10, s: 0.92, v: 0.008, a: 0.72 },
+  { x: 0.56, y: 0.07, s: 1.08, v: 0.0055, a: 0.62 },
+  { x: 0.84, y: 0.15, s: 0.80, v: 0.010, a: 0.54 },
+  { x: 0.36, y: 0.17, s: 0.96, v: 0.0068, a: 0.50 },
+  { x: 0.72, y: 0.21, s: 0.75, v: 0.009, a: 0.44 },
+];
+const skyStars = Array.from({ length: 14 }, (_, i) => ({
+  x: ((i * 73 + 19) % 88 + 6) / 100,
+  y: ((i * 41 + 11) % 24 + 4) / 100,
+  r: (i % 3 === 0) ? 1.55 : 1.05,
+  ph: i * 1.37,
+}));
+const skyDrops = Array.from({ length: 42 }, (_, i) => ({
+  x: ((i * 53 + 7) % 100) / 100,
+  y: ((i * 29 + 13) % 100) / 100,
+  len: 10 + (i % 4) * 3.5,
+  v: 0.72 + (i % 5) * 0.11,
+  a: 0.24 + (i % 3) * 0.09,
+}));
+const skyFlakes = Array.from({ length: 24 }, (_, i) => ({
+  x: ((i * 61 + 17) % 100) / 100,
+  y: ((i * 37 + 5) % 100) / 100,
+  r: 1.4 + (i % 3) * 0.75,
+  v: 0.07 + (i % 4) * 0.022,
+  ph: i * 0.9,
+}));
+
+function getSkyEffectiveState() {
+  const pv = SKY_PREVIEWS[skyPreviewIdx];
+  const now = new Date();
+  const realHour = now.getHours() + now.getMinutes() / 60;
+  const hour = pv ? pv.hour : realHour;
+  const kind = pv ? pv.kind : ((liveWeather && liveWeather.kind) || 'clear');
+  const desc = pv ? pv.desc : ((liveWeather && liveWeather.desc) || '');
+  let phase = 'night';
+  if (hour >= 5.5 && hour < 8.5) phase = 'dawn';
+  else if (hour >= 8.5 && hour < 16.8) phase = 'day';
+  else if (hour >= 16.8 && hour < 19.2) phase = 'dusk';
+  return { hour, phase, kind, desc, pv };
+}
+
+function skyEmoji(kind, phase) {
+  if (kind === 'storm') return '⛈️';
+  if (kind === 'rain') return '🌧️';
+  if (kind === 'snow') return '❄️';
+  if (kind === 'fog') return '🌫️';
+  if (kind === 'overcast' || kind === 'cloudy') return phase === 'night' ? '☁️' : '⛅';
+  if (phase === 'night') return '🌙';
+  if (phase === 'dawn') return '🌅';
+  if (phase === 'dusk') return '🌇';
+  return '☀️';
+}
+
+function updateWeatherUI() {
+  const st = getSkyEffectiveState();
+  if (stageFrameWrap) {
+    const isOvercast = st.kind === 'overcast' || st.kind === 'rain' || st.kind === 'storm';
+    const nextKey = 'sky-' + st.phase + (isOvercast ? ' sky-overcast' : '');
+    if (nextKey !== skyThemeKey) {
+      skyThemeKey = nextKey;
+      stageFrameWrap.classList.remove('sky-dawn', 'sky-day', 'sky-dusk', 'sky-night', 'sky-overcast');
+      stageFrameWrap.classList.add('sky-' + st.phase);
+      if (isOvercast) stageFrameWrap.classList.add('sky-overcast');
+    }
+  }
+  if (weatherBadge) {
+    const icon = skyEmoji(st.kind, st.phase);
+    if (st.pv) {
+      weatherBadge.textContent = icon + ' ' + st.pv.label;
+    } else if (liveWeather && liveWeather.desc) {
+      const city = liveWeather.city ? (liveWeather.city + ' · ') : '';
+      const t = (typeof liveWeather.temp === 'number') ? (' ' + Math.round(liveWeather.temp) + '°') : '';
+      weatherBadge.textContent = icon + ' ' + city + liveWeather.desc + t;
+    } else {
+      const pTxt = st.phase === 'dawn' ? '清晨'
+        : st.phase === 'day' ? '白天'
+        : st.phase === 'dusk' ? '傍晚' : '夜晚';
+      weatherBadge.textContent = icon + ' ' + pTxt;
+    }
+  }
+}
+
+function setWeatherData(w) {
+  if (!w || typeof w !== 'object') return;
+  liveWeather = w;
+  updateWeatherUI();
+}
+
+function drawSoftCloud(ctx, cx, cy, scale, alpha, darkTint) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = darkTint
+    ? ('rgba(182, 202, 218, ' + alpha + ')')
+    : ('rgba(255, 255, 255, ' + alpha + ')');
+  ctx.beginPath();
+  ctx.arc(-18, 3, 12, 0, Math.PI * 2);
+  ctx.arc(-2, -4, 16, 0, Math.PI * 2);
+  ctx.arc(16, 1, 13, 0, Math.PI * 2);
+  ctx.arc(2, 6, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function renderSkyFrame(ts) {
+  if (!stageOn || document.hidden || !skyCanvas || !stageFrameWrap) {
+    skyRafId = 0;
+    return;
+  }
+  const dt = skyLastTs ? Math.min(0.05, Math.max(0.001, (ts - skyLastTs) / 1000)) : 0.016;
+  skyLastTs = ts;
+
+  const rect = stageFrameWrap.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (skyCanvas.width !== Math.round(w * dpr) || skyCanvas.height !== Math.round(h * dpr)) {
+    skyCanvas.width = Math.round(w * dpr);
+    skyCanvas.height = Math.round(h * dpr);
+  }
+  const ctx = skyCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const st = getSkyEffectiveState();
+  updateWeatherUI();
+  const tSec = ts / 1000;
+  const heavyCloud = st.kind === 'overcast' || st.kind === 'rain' || st.kind === 'storm';
+
+  // 1) 夜晚星点
+  if (st.phase === 'night' && !heavyCloud) {
+    const starFade = st.kind === 'cloudy' ? 0.45 : 0.9;
+    for (const s of skyStars) {
+      const tw = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(tSec * 1.4 + s.ph))) * starFade;
+      ctx.fillStyle = 'rgba(236, 246, 255, ' + tw.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 2) 日 / 月弧线轨迹（东左升 -> 正中顶 -> 西右落，留于头顶天区绝不挡脸）
+  const bodyVis = st.kind === 'overcast' ? 0.22
+    : (st.kind === 'rain' || st.kind === 'storm') ? 0.12
+    : st.kind === 'fog' ? 0.35
+    : st.kind === 'cloudy' ? 0.72 : 1.0;
+
+  if (st.phase === 'night') {
+    const nightProg = st.hour >= 19 ? (st.hour - 19) / 11 : (st.hour + 5) / 11;
+    const p = Math.max(0.05, Math.min(0.95, nightProg));
+    const mx = w * (0.16 + 0.68 * p);
+    const my = h * (0.19 - Math.sin(Math.PI * p) * 0.095);
+    ctx.save();
+    ctx.globalAlpha = bodyVis;
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 38);
+    mg.addColorStop(0, 'rgba(240, 246, 255, 0.55)');
+    mg.addColorStop(1, 'rgba(200, 224, 255, 0)');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(mx, my, 38, 0, Math.PI * 2);
+    ctx.fill();
+    // 柔和弯月（直接用月牙路径绘制，不破坏底层星点）
+    ctx.fillStyle = '#f6f8ff';
+    ctx.beginPath();
+    ctx.arc(mx, my, 12.5, -0.45 * Math.PI, 0.85 * Math.PI, false);
+    ctx.arc(mx + 5.2, my - 3.6, 10.2, 0.78 * Math.PI, -0.42 * Math.PI, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    const p = Math.max(0.04, Math.min(0.96, (st.hour - 5.5) / 13.7));
+    const sx = w * (0.14 + 0.72 * p);
+    const sy = h * (0.205 - Math.sin(Math.PI * p) * 0.115);
+    ctx.save();
+    ctx.globalAlpha = bodyVis;
+    const warm = (st.phase === 'dawn' || st.phase === 'dusk');
+    const sg = ctx.createRadialGradient(sx, sy, 6, sx, sy, 52);
+    sg.addColorStop(0, warm ? 'rgba(255, 226, 178, 0.88)' : 'rgba(255, 250, 225, 0.92)');
+    sg.addColorStop(0.42, warm ? 'rgba(255, 198, 146, 0.36)' : 'rgba(255, 240, 196, 0.34)');
+    sg.addColorStop(1, 'rgba(255, 240, 200, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = warm ? 'rgba(255, 214, 152, 0.94)' : 'rgba(255, 248, 212, 0.96)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3) 软云层
+  const cloudCount = st.kind === 'clear' ? 0
+    : st.kind === 'cloudy' ? 3
+    : (st.kind === 'fog' ? 2 : 5);
+  const darkCloud = st.phase === 'night' || st.kind === 'rain' || st.kind === 'storm';
+  for (let i = 0; i < cloudCount; i++) {
+    const c = skyClouds[i];
+    c.x += c.v * dt;
+    if (c.x > 1.24) c.x = -0.24;
+    const ca = c.a * (st.phase === 'night' ? 0.42 : 0.78);
+    drawSoftCloud(ctx, c.x * w, c.y * h, c.s, ca, darkCloud);
+  }
+
+  // 4) 雾气带
+  if (st.kind === 'fog') {
+    for (let i = 0; i < 3; i++) {
+      const fx = ((tSec * (8 + i * 3) + i * 110) % (w + 180)) - 90;
+      const fy = h * (0.28 + i * 0.22);
+      const fg = ctx.createRadialGradient(fx, fy, 10, fx, fy, 115);
+      fg.addColorStop(0, 'rgba(244, 250, 255, 0.28)');
+      fg.addColorStop(1, 'rgba(244, 250, 255, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, 120, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 5) 下雨 / 雷阵雨丝
+  if (st.kind === 'rain' || st.kind === 'storm') {
+    const count = st.kind === 'storm' ? 42 : 28;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 1.15;
+    for (let i = 0; i < count; i++) {
+      const d = skyDrops[i];
+      d.y += d.v * dt;
+      d.x -= d.v * 0.15 * dt;
+      if (d.y > 1.05) { d.y = -0.05; d.x = ((i * 53 + tSec * 19) % 100) / 100; }
+      if (d.x < -0.05) d.x += 1.1;
+      const x0 = d.x * w, y0 = d.y * h;
+      ctx.strokeStyle = st.phase === 'night'
+        ? ('rgba(195, 226, 255, ' + (d.a * 0.85) + ')')
+        : ('rgba(120, 175, 205, ' + d.a + ')');
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 - d.len * 0.22, y0 + d.len);
+      ctx.stroke();
+    }
+    if (st.kind === 'storm') {
+      skyNextFlashIn -= dt;
+      if (skyNextFlashIn <= 0) {
+        skyFlashAlpha = 0.22;
+        skyNextFlashIn = 6 + Math.random() * 8;
+      }
+      if (skyFlashAlpha > 0.005) {
+        ctx.fillStyle = 'rgba(235, 246, 255, ' + skyFlashAlpha.toFixed(3) + ')';
+        ctx.fillRect(0, 0, w, h);
+        skyFlashAlpha *= Math.exp(-dt * 9);
+      }
+    }
+  }
+
+  // 6) 飘雪
+  if (st.kind === 'snow') {
+    for (const f of skyFlakes) {
+      f.y += f.v * dt;
+      if (f.y > 1.04) f.y = -0.04;
+      const fx = (f.x + Math.sin(tSec * 1.1 + f.ph) * 0.025) * w;
+      const fy = f.y * h;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.beginPath();
+      ctx.arc(fx, fy, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  skyRafId = requestAnimationFrame(renderSkyFrame);
+}
+
+function syncSkyRunning() {
+  const shouldRun = !!(stageOn && !document.hidden && skyCanvas);
+  if (shouldRun && !skyRafId) {
+    skyLastTs = 0;
+    updateWeatherUI();
+    skyRafId = requestAnimationFrame(renderSkyFrame);
+  } else if (!shouldRun && skyRafId) {
+    cancelAnimationFrame(skyRafId);
+    skyRafId = 0;
+  }
+}
+
+if (weatherBadge) {
+  weatherBadge.addEventListener('click', () => {
+    skyPreviewIdx = (skyPreviewIdx + 1) % SKY_PREVIEWS.length;
+    updateWeatherUI();
+    const pv = SKY_PREVIEWS[skyPreviewIdx];
+    showToast(pv ? ('天色预览：' + pv.label) : '已恢复当地实时天气与时间');
+  });
+  weatherBadge.addEventListener('contextmenu', async (e) => {
+    e.preventDefault();
+    skyPreviewIdx = 0;
+    updateWeatherUI();
+    if (window.kawakaze && window.kawakaze.refreshWeather) {
+      const r = await window.kawakaze.refreshWeather();
+      if (r && r.ok && r.weather) {
+        setWeatherData(r.weather);
+        showToast('已刷新：' + r.weather.city + ' · ' + r.weather.desc + ' ' + Math.round(r.weather.temp) + '°C');
+      } else {
+        showToast((r && r.error) || '天气刷新失败');
+      }
+    }
+  });
+}
+
+// 鼠标在右侧聊天区移动时，左侧江风也会平滑轻转余光看过来（约 30fps 节流）
+let lastStageCursorAt = 0;
+document.addEventListener('mousemove', (e) => {
+  const hostBox = stageFrameWrap || stagePane;
+  if (!stageOn || !stageReady || !hostBox || document.hidden) return;
+  const now = performance.now();
+  if (now - lastStageCursorAt < 33) return;
+  lastStageCursorAt = now;
+  const r = hostBox.getBoundingClientRect();
+  if (r.width < 10 || r.height < 10) return;
+  const cx = r.left + r.width * 0.5;
+  const cy = r.top + r.height * 0.36;
+  const dx = (e.clientX - cx) / Math.max(r.width * 1.25, 260);
+  const dy = (e.clientY - cy) / Math.max(r.height * 0.85, 280);
+  postToStage({
+    type: 'cursor',
+    nx: Math.max(-1, Math.min(1, dx * 0.85)),
+    ny: Math.max(-1, Math.min(1, dy * 0.75)),
+  });
+});
+document.addEventListener('mouseleave', () => {
+  if (stageOn && stageReady) postToStage({ type: 'cursor', nx: 0, ny: 0 });
+});
+
+// 初始化内置立绘显隐状态
+applyStageVisibility(stageOn, false);
+
 /* ---- 接收核心大脑实时事件 ---- */
+let peekNoticeShown = false;
 function handleDaemonEvent(ev) {
   const { event, data } = ev;
   if (event === 'hello') {
+    stageStreamedLip = false;
     applyInit(data);
+    syncStageState(data);
+  } else if (event === 'peek_notice') {
+    peekNoticeShown = true;
+    postToStage({ type: 'peek_glance', dir: 1 });
+    const appNote = (data && data.app) ? ('（' + data.app + '）') : '';
+    appendSysline('（她刚才悄悄瞄了一眼你的屏幕' + appNote + '）');
   } else if (event === 'user_msg') {
+    peekNoticeShown = false;
+    stageStreamedLip = false;
     const src = data && data.source;
     const content = (data && data.content) || '';
     if (src === 'chat' && consumeLocalEcho(content)) {
@@ -360,17 +804,45 @@ function handleDaemonEvent(ev) {
       setBusy(true);
     }
   } else if (event === 'chunk') {
-    pendingText += data.text || '';
+    const piece = (data && data.text) || '';
+    pendingText += piece;
+    if (piece && stageOn && stageReady) {
+      if (!stageStreamedLip) {
+        stageStreamedLip = true;
+        postToStage({ type: 'lip_reset' });
+      }
+      postToStage({ type: 'lip_chunk', text: piece });
+    }
   } else if (event === 'her_done') {
+    stageStreamedLip = false;
+    if (data && data.peeked && !peekNoticeShown) {
+      appendSysline('（她刚才悄悄瞄了一眼你的屏幕）');
+    }
+    peekNoticeShown = false;
     turnFinishing = true;
     updateHeaderState(data);
+    syncStageState({ live2d_emotion: data && data.live2d_emotion, talking: false });
   } else if (event === 'proactive') {
+    if (data && data.peeked) {
+      postToStage({ type: 'peek_glance', dir: 1 });
+    }
+    if (data && data.peeked && !peekNoticeShown) {
+      const appNote = data.peek_app ? ('（' + data.peek_app + '）') : '';
+      appendSysline('（她刚才悄悄瞄了一眼你的屏幕' + appNote + '）');
+    }
+    peekNoticeShown = false;
     if (!curBubble) startHerBubble();
     pendingText += data.content || '';
     turnFinishing = true;
     updateHeaderState(data);
+    syncStageState({ live2d_emotion: data && data.live2d_emotion, talking: false });
+    if (data && data.content && stageOn && stageReady) {
+      postToStage({ type: 'lip_reset' });
+      postToStage({ type: 'lip_chunk', text: data.content });
+    }
   } else if (event === 'sysline') {
     if (data.kind === 'err') {
+      stageStreamedLip = false;
       pendingText = '';
       clearThinking();
       if (curBubble) finishHerBubble(true);
@@ -381,6 +853,9 @@ function handleDaemonEvent(ev) {
     if (data.text) appendSysline(data.text);
   } else if (event === 'pet_state') {
     updateHeaderState(data);
+    syncStageState(data);
+  } else if (event === 'weather') {
+    setWeatherData(data);
   } else if (event === 'meta') {
     applyKeyState(data);
   }
@@ -451,6 +926,7 @@ function applyInit(d) {
   }
   applyKeyState(d);
   updateHeaderState(d);
+  if (d.weather) setWeatherData(d.weather);
   mobileLink.style.display = d.mobile_url ? 'inline' : 'none';
   setBusy(!!d.busy);
   if (!inited) {
@@ -779,6 +1255,230 @@ async function doSend(opts) {
 }
 
 /* ---- 记忆库抽屉 ---- */
+let writingDiary = false;
+
+const ARC_SLOT_LABELS = {
+  morning: '上午',
+  afternoon: '下午',
+  evening: '晚上',
+};
+
+const ARC_STATUS_META = {
+  done: { label: '已过', rowCls: 'arc-done', badgeCls: 'arc-badge-done' },
+  doing: { label: '这会儿', rowCls: 'arc-doing', badgeCls: 'arc-badge-doing' },
+  pending: { label: '待做', rowCls: 'arc-pending', badgeCls: 'arc-badge-pending' },
+};
+
+function buildDailyArcCard(arc) {
+  if (!arc || !Array.isArray(arc.items) || !arc.items.length) return null;
+  const card = document.createElement('div');
+  card.className = 'arc-card';
+
+  const head = document.createElement('div');
+  head.className = 'arc-head';
+  const title = document.createElement('span');
+  title.className = 'arc-title';
+  title.textContent = '今日安排';
+  head.appendChild(title);
+  if (arc.date) {
+    const dt = document.createElement('span');
+    dt.className = 'arc-date';
+    dt.textContent = String(arc.date);
+    head.appendChild(dt);
+  }
+  card.appendChild(head);
+
+  const listEl = document.createElement('div');
+  listEl.className = 'arc-list';
+  for (const it of arc.items) {
+    if (!it || typeof it !== 'object') continue;
+    const st = ARC_STATUS_META[it.status] || ARC_STATUS_META.pending;
+    const row = document.createElement('div');
+    row.className = 'arc-row ' + st.rowCls;
+
+    const slotEl = document.createElement('span');
+    slotEl.className = 'arc-slot';
+    slotEl.textContent = ARC_SLOT_LABELS[it.slot] || String(it.slot || '');
+    row.appendChild(slotEl);
+
+    const mainEl = document.createElement('div');
+    mainEl.className = 'arc-main';
+    const planEl = document.createElement('div');
+    planEl.className = 'arc-plan';
+    planEl.textContent = String(it.plan || '');
+    mainEl.appendChild(planEl);
+    const noteText = String(it.note || '').trim();
+    if (noteText) {
+      const noteEl = document.createElement('div');
+      noteEl.className = 'arc-note';
+      noteEl.textContent = noteText;
+      mainEl.appendChild(noteEl);
+    }
+    row.appendChild(mainEl);
+
+    const badge = document.createElement('span');
+    badge.className = 'arc-badge ' + st.badgeCls;
+    badge.textContent = st.label;
+    row.appendChild(badge);
+
+    listEl.appendChild(row);
+  }
+  if (!listEl.childNodes.length) return null;
+  card.appendChild(listEl);
+  return card;
+}
+
+async function handleWriteDiary() {
+  if (writingDiary) return;
+  writingDiary = true;
+  renderMemory();
+  try {
+    const res = await window.kawakaze.writeDiary();
+    if (res && res.ok) {
+      try {
+        memData = await window.kawakaze.getMemory();
+      } catch (_e) {
+        if (memData && res.entry) {
+          memData.diary_has_today = true;
+          memData.diaries = [res.entry].concat(Array.isArray(memData.diaries) ? memData.diaries : []);
+        }
+      }
+      showToast('今天的日记写好了');
+    } else {
+      const errMsg = (res && res.error) ? String(res.error) : '写日记失败，请稍后再试';
+      showToast(errMsg);
+    }
+  } catch (_e) {
+    showToast('写日记失败：连接核心异常');
+  } finally {
+    writingDiary = false;
+    renderMemory();
+  }
+}
+
+function renderDiaryTab(body) {
+  const diaryOn = memData.diary_on !== false;
+  const hasToday = !!memData.diary_has_today;
+
+  if (diaryOn) {
+    const bar = document.createElement('div');
+    bar.className = 'diary-bar';
+
+    const hint = document.createElement('span');
+    hint.className = 'diary-bar-hint';
+    hint.textContent = hasToday ? '今天的这一页已经落笔' : '每晚 23 点后会自动记一笔';
+    bar.appendChild(hint);
+
+    if (!hasToday) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'diary-write-btn';
+      btn.disabled = writingDiary;
+      btn.textContent = writingDiary ? '正在写…' : '写今日日记';
+      btn.addEventListener('click', handleWriteDiary);
+      bar.appendChild(btn);
+    } else {
+      const tag = document.createElement('span');
+      tag.className = 'diary-today-tag';
+      tag.textContent = '今日已记';
+      bar.appendChild(tag);
+    }
+    body.appendChild(bar);
+  }
+
+  const list = Array.isArray(memData.diaries) ? memData.diaries : [];
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className = 'card diary-empty';
+    empty.textContent = diaryOn
+      ? '还没有日记，每晚 23 点后她会自己记一笔。'
+      : '还没有日记。';
+    body.appendChild(empty);
+    return;
+  }
+
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const card = document.createElement('div');
+    card.className = 'diary-card';
+
+    const head = document.createElement('div');
+    head.className = 'diary-head';
+
+    const dateWrap = document.createElement('div');
+    dateWrap.className = 'diary-date-wrap';
+    const dateEl = document.createElement('span');
+    dateEl.className = 'diary-date';
+    dateEl.textContent = String(entry.date || '');
+    dateWrap.appendChild(dateEl);
+    if (entry.weekday) {
+      const wdEl = document.createElement('span');
+      wdEl.className = 'diary-weekday';
+      wdEl.textContent = String(entry.weekday);
+      dateWrap.appendChild(wdEl);
+    }
+    head.appendChild(dateWrap);
+
+    if (entry.mood) {
+      const moodEl = document.createElement('span');
+      moodEl.className = 'diary-mood';
+      moodEl.textContent = String(entry.mood);
+      head.appendChild(moodEl);
+    }
+    card.appendChild(head);
+
+    const titleText = String(entry.title || '').trim();
+    if (titleText) {
+      const titleEl = document.createElement('div');
+      titleEl.className = 'diary-title';
+      titleEl.textContent = titleText;
+      card.appendChild(titleEl);
+    }
+
+    const contentEl = document.createElement('div');
+    contentEl.className = 'diary-content';
+    contentEl.textContent = String(entry.content || '');
+    card.appendChild(contentEl);
+
+    const imgs = Array.isArray(entry.images)
+      ? entry.images.filter((fn) => {
+          if (typeof fn !== 'string') return false;
+          const s = fn.trim();
+          return /^[A-Za-z0-9._-]+$/.test(s) && !s.includes('..');
+        })
+      : [];
+    if (imgs.length) {
+      const imgWrap = document.createElement('div');
+      imgWrap.className = 'diary-imgs';
+      for (const fname of imgs) {
+        const imgSrc = '/local-image/' + encodeURIComponent(fname.trim());
+        const img = document.createElement('img');
+        img.className = 'diary-thumb';
+        img.src = imgSrc;
+        img.alt = '日记配图';
+        img.loading = 'lazy';
+        img.addEventListener('click', () => openLightbox(imgSrc));
+        img.addEventListener('error', () => {
+          img.remove();
+          if (!imgWrap.children.length) imgWrap.remove();
+        });
+        imgWrap.appendChild(img);
+      }
+      card.appendChild(imgWrap);
+    }
+
+    const msgCount = Number(entry.msg_count) || 0;
+    if (msgCount > 0) {
+      const foot = document.createElement('div');
+      foot.className = 'diary-foot';
+      foot.textContent = '聊了 ' + msgCount + ' 句';
+      card.appendChild(foot);
+    }
+
+    body.appendChild(card);
+  }
+}
+
 function renderMemory() {
   const body = $('memBody');
   body.innerHTML = '';
@@ -787,11 +1487,25 @@ function renderMemory() {
     ? ' · 底色：' + memData.impression.label : '';
   $('memTitle').textContent = '记忆库' + imp;
 
+  if (curTab === 'diary') {
+    renderDiaryTab(body);
+    return;
+  }
+
+  let hasArc = false;
+  if (curTab === 'solitary') {
+    const arcCard = buildDailyArcCard(memData.daily_arc);
+    if (arcCard) {
+      body.appendChild(arcCard);
+      hasArc = true;
+    }
+  }
+
   const list = memData[curTab] || [];
   if (!list.length) {
     const empty = document.createElement('div');
     empty.className = 'card';
-    empty.textContent = '（暂无记录）';
+    empty.textContent = hasArc ? '（暂无独处记录）' : '（暂无记录）';
     body.appendChild(empty);
     return;
   }
@@ -800,10 +1514,10 @@ function renderMemory() {
     card.className = 'card';
     if (curTab === 'profiles') {
       card.innerHTML = '<strong>' + esc(item.key) + '</strong>：' + esc(item.value) +
-        '<div class="card-sub">置信度 ' + item.confidence + '</div>';
+        '<div class="card-sub">置信度 ' + esc(item.confidence) + '</div>';
     } else if (curTab === 'episodic') {
-      let sub = item.ts + ' · 重要度 ' + item.importance;
-      if (item.feeling) sub += ' · 她觉得：' + item.feeling;
+      let sub = esc(item.ts) + ' · 重要度 ' + esc(item.importance);
+      if (item.feeling) sub += ' · 她觉得：' + esc(item.feeling);
       if (item.confused) sub += ' · <span class="tag-warn">存有疑惑</span>';
       card.innerHTML = esc(item.content) + '<div class="card-sub">' + sub + '</div>';
     } else if (curTab === 'solitary') {
@@ -823,7 +1537,8 @@ function renderMemory() {
 
 function esc(s) {
   return String(s || '').replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 $('memBtn').addEventListener('click', async () => {
@@ -846,10 +1561,15 @@ document.querySelectorAll('.tab').forEach((btn) => {
 });
 
 /* ---- 顶部按钮与弹窗 ---- */
-petBtn.addEventListener('click', async () => {
-  const on = await window.kawakaze.togglePet();
-  updatePetButton(on);
-});
+if (stageBtn) {
+  stageBtn.addEventListener('click', () => applyStageVisibility(!stageOn, true));
+}
+if (petBtn) {
+  petBtn.addEventListener('click', async () => {
+    const on = await window.kawakaze.togglePet();
+    updatePetButton(on);
+  });
+}
 $('minBtn').addEventListener('click', () => window.kawakaze.minimize());
 $('closeBtn').addEventListener('click', () => window.kawakaze.requestClose());
 mobileLink.addEventListener('click', async () => {
@@ -911,10 +1631,13 @@ $('closeMask').addEventListener('click', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (lightbox && lightbox.classList.contains('open')) {
+      lightbox.classList.remove('open');
+      return;
+    }
     $('memMask').classList.remove('open');
     $('closeMask').classList.remove('open');
     if (hasKey) $('keyMask').classList.remove('open');
-    if (lightbox) lightbox.classList.remove('open');
   }
 });
 
@@ -923,6 +1646,9 @@ window.kawakaze.onEvent(handleDaemonEvent);
 window.kawakaze.onPetStatus(updatePetButton);
 window.kawakaze.onAskClose(() => $('closeMask').classList.add('open'));
 window.kawakaze.getInit().then((res) => {
-  if (res && res.init) applyInit(res.init);
+  if (res && res.init) {
+    applyInit(res.init);
+    syncStageState(res.init);
+  }
   if (res) updatePetButton(res.petOn);
 });

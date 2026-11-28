@@ -87,6 +87,157 @@ html, body {
 .wbtn:hover { background: rgba(42, 72, 92, 0.10); }
 .wbtn.close:hover { background: #d96b6b; color: #fff; }
 
+/* 主工作区：左侧独立留白卡片侧栏（上：情绪与心绪卡 / 下：圆角柔光 Live2D 画框）+ 右侧聊天区 */
+.app:not(.stage-collapsed) .topbar .subline,
+.app:not(.stage-collapsed) .topbar #emoPill {
+  display: none;
+}
+.workspace {
+  flex: 1; display: flex; min-height: 0; overflow: hidden;
+}
+.stage-pane {
+  width: 300px; flex-shrink: 0;
+  padding: 14px 12px 14px 14px;
+  display: flex; flex-direction: column; gap: 11px;
+  background: linear-gradient(180deg, rgba(226, 243, 251, 0.52) 0%, rgba(206, 232, 244, 0.34) 100%);
+  border-right: 1px solid rgba(42, 72, 92, 0.10);
+  min-height: 0;
+}
+.stage-status-card {
+  flex-shrink: 0;
+  background: rgba(246, 252, 255, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  border-radius: 14px;
+  padding: 10px 12px;
+  box-shadow: 0 4px 14px rgba(34, 61, 79, 0.06);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.stage-status-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.stage-status-label {
+  font-size: 11px; color: var(--sub); letter-spacing: 0.4px; font-weight: 500;
+}
+.stage-emo-pill {
+  font-size: 11px; padding: 1px 9px; border-radius: 999px;
+  background: rgba(127, 174, 200, 0.18); color: var(--ink);
+  border: 1px solid rgba(42, 72, 92, 0.12);
+  font-weight: 500;
+}
+.stage-status-body {
+  user-select: text;
+  font-size: 12px; line-height: 1.55; color: #365a70;
+  white-space: normal; word-break: break-word;
+  max-height: 92px; overflow-y: auto;
+}
+.stage-status-body::-webkit-scrollbar { width: 4px; }
+.stage-status-body::-webkit-scrollbar-thumb {
+  background: rgba(42, 72, 92, 0.18); border-radius: 999px;
+}
+.stage-status-body::-webkit-scrollbar-track { background: transparent; }
+
+.stage-frame-wrap {
+  flex: 1; width: 100%; min-height: 260px;
+  position: relative; overflow: hidden;
+  border-radius: 18px;
+  border: 1.5px solid rgba(255, 255, 255, 0.82);
+  background:
+    radial-gradient(ellipse 88% 64% at 50% 38%, rgba(255, 255, 255, 0.78) 0%, rgba(212, 240, 252, 0.42) 48%, rgba(182, 222, 240, 0) 78%),
+    linear-gradient(168deg, #eaf6fb 0%, #d3eaf5 56%, #c1e0ef 100%);
+  box-shadow:
+    0 8px 22px rgba(34, 61, 79, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: background 1.2s ease, border-color 0.8s ease;
+}
+.stage-frame-wrap.sky-dawn {
+  background: linear-gradient(175deg, #f9e6cf 0%, #dbeff8 48%, #c6e3f0 100%);
+}
+.stage-frame-wrap.sky-day {
+  background: linear-gradient(175deg, #d7effc 0%, #c8e7f6 52%, #b9dbec 100%);
+}
+.stage-frame-wrap.sky-dusk {
+  background: linear-gradient(175deg, #f4d6c4 0%, #d8d9eb 48%, #b9cfe3 100%);
+}
+.stage-frame-wrap.sky-night {
+  border-color: rgba(206, 228, 248, 0.36);
+  background: linear-gradient(175deg, #273e5c 0%, #446487 52%, #688ba9 100%);
+}
+.stage-frame-wrap.sky-overcast {
+  filter: saturate(0.86);
+}
+#skyCanvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 1; display: block;
+}
+@keyframes stageAuraPulse {
+  0%, 100% { opacity: 0.56; transform: translate(-50%, -50%) scale(1); }
+  50%      { opacity: 0.78; transform: translate(-50%, -50%) scale(1.06); }
+}
+.stage-aura {
+  position: absolute; left: 50%; top: 46%; width: 210px; height: 250px;
+  border-radius: 50%; pointer-events: none; z-index: 1;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.68) 0%, rgba(176, 228, 248, 0.28) 44%, rgba(160, 218, 240, 0) 74%);
+  filter: blur(18px);
+  animation: stageAuraPulse 8s ease-in-out infinite;
+}
+.stage-frame-wrap.sky-night .stage-aura {
+  background: radial-gradient(circle, rgba(190, 224, 255, 0.28) 0%, rgba(130, 175, 220, 0.14) 48%, rgba(100, 140, 190, 0) 74%);
+}
+.stage-aura-2 {
+  position: absolute; left: 18%; bottom: -32px; width: 180px; height: 180px;
+  border-radius: 50%; pointer-events: none; z-index: 1;
+  background: radial-gradient(circle, rgba(142, 212, 240, 0.32) 0%, rgba(142, 212, 240, 0) 70%);
+  filter: blur(20px);
+}
+.weather-badge {
+  position: absolute; top: 9px; left: 9px; z-index: 4;
+  border: 1px solid rgba(42, 72, 92, 0.10);
+  background: rgba(246, 252, 255, 0.56);
+  backdrop-filter: blur(5px);
+  color: rgba(34, 61, 79, 0.82);
+  font-size: 10.5px; line-height: 1.3;
+  padding: 2px 8px; border-radius: 999px;
+  cursor: pointer; user-select: none;
+  opacity: 0.74;
+  transition: opacity 0.2s ease, background 0.2s ease, color 0.3s ease;
+}
+.weather-badge:hover { opacity: 1; background: rgba(248, 253, 255, 0.86); }
+.stage-frame-wrap.sky-night .weather-badge {
+  background: rgba(24, 38, 58, 0.48);
+  border-color: rgba(210, 232, 255, 0.22);
+  color: rgba(232, 244, 255, 0.90);
+}
+.stage-frame-wrap.sky-night .weather-badge:hover {
+  background: rgba(28, 44, 68, 0.72);
+}
+#stageFrame {
+  position: relative; z-index: 2;
+  width: 100%; height: 100%; border: none; display: block;
+  background: transparent;
+}
+.stage-fade {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 22px;
+  pointer-events: none; z-index: 3;
+  background: linear-gradient(180deg, rgba(193, 224, 239, 0) 0%, rgba(193, 224, 239, 0.42) 100%);
+}
+.stage-frame-wrap.sky-night .stage-fade {
+  background: linear-gradient(180deg, rgba(84, 118, 150, 0) 0%, rgba(84, 118, 150, 0.44) 100%);
+}
+.stage-hint {
+  position: absolute; right: 10px; bottom: 8px; z-index: 4;
+  font-size: 10.5px; color: rgba(42, 72, 92, 0.56);
+  background: rgba(244, 251, 254, 0.66);
+  border: 1px solid rgba(42, 72, 92, 0.08);
+  padding: 2px 8px; border-radius: 999px;
+  pointer-events: none; opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.stage-frame-wrap:hover .stage-hint { opacity: 1; }
+.app.stage-collapsed .stage-pane { display: none; }
+.chat-pane {
+  flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+}
+
 /* 聊天区 */
 #chat {
   flex: 1; overflow-y: auto; padding: 14px 14px 10px;
@@ -282,24 +433,151 @@ html, body {
   border-bottom: 1px solid var(--line);
 }
 .tabs {
-  display: flex; gap: 4px; padding: 8px 10px; background: #dfeff6;
+  display: flex; gap: 3px; padding: 7px 8px; background: #dfeff6;
   border-bottom: 1px solid var(--line);
 }
 .tab {
-  flex: 1; border: none; border-radius: 8px; padding: 6px 4px;
-  font-size: 12px; background: transparent; color: var(--sub); cursor: pointer;
+  flex: 1 1 auto; min-width: 0; border: none; border-radius: 8px; padding: 6px 5px;
+  font-size: 11.5px; white-space: nowrap;
+  background: transparent; color: var(--sub); cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
 .tab.active { background: #fff; color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
 .drawer-body {
   flex: 1; overflow-y: auto; padding: 12px; display: flex;
   flex-direction: column; gap: 8px; user-select: text;
 }
+.drawer-body::-webkit-scrollbar { width: 5px; }
+.drawer-body::-webkit-scrollbar-thumb {
+  background: rgba(42, 72, 92, 0.18); border-radius: 999px;
+}
+.drawer-body::-webkit-scrollbar-track { background: transparent; }
 .card {
   background: var(--bubble-her); border: 1px solid var(--line);
   border-radius: 10px; padding: 9px 11px; font-size: 12.5px; line-height: 1.5;
 }
 .card-sub { font-size: 11px; color: var(--sub); margin-top: 3px; }
 .tag-warn { color: #b95a36; font-weight: 600; }
+
+/* 今日安排卡片（独处页顶部） */
+.arc-card {
+  background: linear-gradient(180deg, #f8fdff 0%, #eef7fb 100%);
+  border: 1px solid rgba(127, 174, 200, 0.34);
+  border-radius: 11px; padding: 10px 12px;
+  box-shadow: 0 2px 8px rgba(34, 61, 79, 0.05);
+}
+.arc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 8px; padding-bottom: 6px;
+  border-bottom: 1px solid rgba(42, 72, 92, 0.08);
+}
+.arc-title {
+  font-size: 12.5px; font-weight: 600; color: var(--ink); letter-spacing: 0.3px;
+}
+.arc-date { font-size: 11px; color: var(--sub); }
+.arc-list { display: flex; flex-direction: column; gap: 6px; }
+.arc-row {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 5px 7px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(42, 72, 92, 0.05);
+}
+.arc-row.arc-doing {
+  background: rgba(184, 216, 232, 0.28);
+  border-color: rgba(127, 174, 200, 0.38);
+}
+.arc-row.arc-done { opacity: 0.72; }
+.arc-slot {
+  font-size: 11px; font-weight: 600; color: var(--sub);
+  flex-shrink: 0; width: 28px; padding-top: 1px;
+}
+.arc-row.arc-doing .arc-slot { color: var(--ink); }
+.arc-main { flex: 1; min-width: 0; }
+.arc-plan { font-size: 12px; line-height: 1.48; color: var(--ink); word-break: break-word; }
+.arc-note { font-size: 11px; line-height: 1.45; color: var(--sub); margin-top: 2px; word-break: break-word; }
+.arc-badge {
+  flex-shrink: 0; font-size: 10.5px; line-height: 1.3;
+  padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+}
+.arc-badge-done {
+  background: rgba(42, 72, 92, 0.08); color: var(--sub);
+}
+.arc-badge-doing {
+  background: var(--btn); color: #fff; font-weight: 600;
+}
+.arc-badge-pending {
+  background: rgba(244, 251, 254, 0.9); color: #4c748b;
+  border: 1px solid rgba(42, 72, 92, 0.14);
+}
+
+/* 日记标签页 */
+.diary-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 2px 2px 4px;
+}
+.diary-bar-hint { font-size: 11px; color: var(--sub); }
+.diary-write-btn {
+  border: 1px solid rgba(42, 72, 92, 0.16);
+  background: rgba(244, 251, 254, 0.92); color: var(--ink);
+  border-radius: 8px; padding: 4px 11px; font-size: 11.5px;
+  cursor: pointer; flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+}
+.diary-write-btn:hover {
+  background: var(--btn); color: #fff; border-color: transparent;
+}
+.diary-write-btn:disabled { opacity: 0.55; cursor: default; }
+.diary-today-tag {
+  font-size: 11px; color: var(--sub);
+  background: rgba(244, 251, 254, 0.72);
+  border: 1px solid rgba(42, 72, 92, 0.09);
+  border-radius: 999px; padding: 2px 9px;
+}
+.diary-card {
+  background: linear-gradient(180deg, #f8fdff 0%, #f1f9fd 100%);
+  border: 1px solid rgba(42, 72, 92, 0.12);
+  border-radius: 11px; padding: 11px 13px;
+  box-shadow: 0 2px 8px rgba(34, 61, 79, 0.05);
+}
+.diary-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.diary-date-wrap { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.diary-date { font-size: 12px; font-weight: 600; color: var(--ink); }
+.diary-weekday { font-size: 11px; color: var(--sub); }
+.diary-mood {
+  font-size: 11px; padding: 1px 8px; border-radius: 999px; flex-shrink: 0;
+  background: rgba(184, 216, 232, 0.36); color: #365a70;
+  border: 1px solid rgba(127, 174, 200, 0.28);
+}
+.diary-title {
+  margin-top: 6px; font-size: 13.5px; font-weight: 600;
+  color: var(--ink); line-height: 1.42; word-break: break-word;
+}
+.diary-content {
+  margin-top: 7px; font-size: 12.5px; line-height: 1.72;
+  color: var(--ink); white-space: pre-wrap; word-break: break-word;
+}
+.diary-imgs {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px;
+}
+.diary-thumb {
+  width: 62px; height: 62px; object-fit: cover; border-radius: 8px;
+  border: 1px solid rgba(42, 72, 92, 0.14); background: #fff;
+  cursor: zoom-in; transition: transform 0.12s, border-color 0.12s;
+}
+.diary-thumb:hover {
+  border-color: var(--btn); transform: translateY(-1px);
+}
+.diary-foot {
+  margin-top: 8px; padding-top: 6px;
+  border-top: 1px dashed rgba(42, 72, 92, 0.10);
+  font-size: 11px; color: var(--sub); opacity: 0.85;
+}
+.diary-empty {
+  text-align: center; padding: 20px 14px;
+  color: var(--sub); font-size: 12.5px; line-height: 1.65;
+}
 
 /* 弹窗（退出选择 / API Key） */
 .modal-mask {
@@ -362,7 +640,8 @@ html, body {
         <span class="pill" id="emoPill">平静</span>
       </div>
       <div class="actions">
-        <button class="tbtn" id="petBtn" title="开关 Live2D 桌宠">桌宠</button>
+        <button class="tbtn on" id="stageBtn" title="展开/收起左侧 Live2D 立绘">立绘：开</button>
+        <button class="tbtn" id="petBtn" title="开关桌面 Q 版桌宠">桌宠</button>
         <button class="tbtn" id="memBtn" title="查看画像与记忆库">记忆</button>
         <button class="wbtn" id="minBtn" title="最小化">─</button>
         <button class="wbtn close" id="closeBtn" title="关闭">✕</button>
@@ -371,37 +650,60 @@ html, body {
     <div class="subline" id="stateNote">连接核心中…</div>
   </div>
 
-  <div id="chat"></div>
+  <div class="workspace">
+    <aside class="stage-pane" id="stagePane">
+      <div class="stage-status-card">
+        <div class="stage-status-head">
+          <span class="stage-status-label">此刻心绪</span>
+          <span class="stage-emo-pill" id="stageEmoPill">平静</span>
+        </div>
+        <div class="stage-status-body" id="stageStateNote">连接核心中…</div>
+      </div>
+      <div class="stage-frame-wrap" id="stageFrameWrap">
+        <canvas id="skyCanvas"></canvas>
+        <div class="stage-aura"></div>
+        <div class="stage-aura-2"></div>
+        <iframe id="stageFrame" src="index.html?embedded=1" title="江风 Live2D 立绘" allowtransparency="true"></iframe>
+        <div class="stage-fade"></div>
+        <button class="weather-badge" id="weatherBadge" type="button" title="左键试看不同时间与天气 / 右键立即刷新当地天气"></button>
+        <div class="stage-hint">轻点狐耳试试</div>
+      </div>
+    </aside>
 
-  <div class="debounce-bar" id="debounceBar" aria-live="polite">
-    <span class="debounce-hint">
-      <span class="debounce-dot"></span>
-      <span id="debounceText">正在等你补充…</span>
-    </span>
-    <button class="debounce-send" id="flushBtn" type="button">立即发送</button>
-  </div>
+    <main class="chat-pane">
+      <div id="chat"></div>
 
-  <div class="img-preview-bar" id="imgPreviewBar">
-    <img class="img-preview-thumb" id="imgPreviewThumb" alt="">
-    <div class="img-preview-info">
-      <div class="img-preview-name" id="imgPreviewName">已选图片</div>
-      <div>可附一句话直接发给江风</div>
-    </div>
-    <button class="img-preview-clear" id="imgPreviewClear" type="button" title="取消图片">✕</button>
-  </div>
+      <div class="debounce-bar" id="debounceBar" aria-live="polite">
+        <span class="debounce-hint">
+          <span class="debounce-dot"></span>
+          <span id="debounceText">正在等你补充…</span>
+        </span>
+        <button class="debounce-send" id="flushBtn" type="button">立即发送</button>
+      </div>
 
-  <div class="composer">
-    <input type="file" id="imgFile" accept="image/*" style="display:none;">
-    <button id="imgBtn" type="button" title="发图给江风（也可直接 Ctrl+V 贴截图或拖图进来）">🖼️</button>
-    <textarea id="inp" rows="1" placeholder="说点什么…（Ctrl+V 贴图 / Enter 发送）" title="Enter 发送（支持连发合并），Ctrl+Enter 立即发送，Shift+Enter 换行，Ctrl+V 贴图"></textarea>
-    <button id="sendBtn">发送</button>
-  </div>
-  <div class="statusbar">
-    <span id="modeLabel">初始化…</span>
-    <div style="display:flex;gap:10px;">
-      <button class="linkbtn" id="keyLink" style="display:none;">配置 API Key</button>
-      <button class="linkbtn" id="mobileLink" style="display:none;">复制手机端链接</button>
-    </div>
+      <div class="img-preview-bar" id="imgPreviewBar">
+        <img class="img-preview-thumb" id="imgPreviewThumb" alt="">
+        <div class="img-preview-info">
+          <div class="img-preview-name" id="imgPreviewName">已选图片</div>
+          <div>可附一句话直接发给江风</div>
+        </div>
+        <button class="img-preview-clear" id="imgPreviewClear" type="button" title="取消图片">✕</button>
+      </div>
+
+      <div class="composer">
+        <input type="file" id="imgFile" accept="image/*" style="display:none;">
+        <button id="imgBtn" type="button" title="发图给江风（也可直接 Ctrl+V 贴截图或拖图进来）">🖼️</button>
+        <textarea id="inp" rows="1" placeholder="说点什么…（Ctrl+V 贴图 / Enter 发送）" title="Enter 发送（支持连发合并），Ctrl+Enter 立即发送，Shift+Enter 换行，Ctrl+V 贴图"></textarea>
+        <button id="sendBtn">发送</button>
+      </div>
+      <div class="statusbar">
+        <span id="modeLabel">初始化…</span>
+        <div style="display:flex;gap:10px;">
+          <button class="linkbtn" id="keyLink" style="display:none;">配置 API Key</button>
+          <button class="linkbtn" id="mobileLink" style="display:none;">复制手机端链接</button>
+        </div>
+      </div>
+    </main>
   </div>
 </div>
 
@@ -417,6 +719,7 @@ html, body {
       <button class="tab" data-tab="episodic">情景记忆</button>
       <button class="tab" data-tab="solitary">独处</button>
       <button class="tab" data-tab="interests">小兴趣</button>
+      <button class="tab" data-tab="diary">日记</button>
     </div>
     <div class="drawer-body" id="memBody"></div>
   </div>

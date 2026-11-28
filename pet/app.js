@@ -17,8 +17,13 @@
  * 布局：离屏渲染测量人物真实包围盒 → 按宽度铺满、底部裁切（只到大腿）。
  */
 
-// 顶部预留 22.5% 透明留白专供对话气泡向上生长（绝不挡住狐耳与脸），空白区自动点击穿透
-const CROP = { widthRatio: 0.94, topPad: 0.225 };
+// 嵌入模式（聊天主窗左侧立绘舞台：?embedded=1）与独立悬浮桌宠模式共用一套引擎
+const EMBEDDED = new URLSearchParams(location.search).get('embedded') === '1';
+
+// 独立桌宠顶部预留 22.5% 透明留白给气泡；内置圆角画框按精致比例居中+裙摆底边锚定（完整留裙、藏底端发尖、头顶与左右自然留白）
+const CROP = EMBEDDED
+  ? { widthRatio: 1.04, topPad: 0.08, bottomAnchor: 0.84 }
+  : { widthRatio: 0.94, topPad: 0.225 };
 
 const app = new PIXI.Application({
   backgroundAlpha: 0,
@@ -44,25 +49,33 @@ const state = {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const mouse = { tx: 0, ty: 0, x: 0, y: 0 };
-const hasGlobalCursor = !!(window.__host && window.__host.onCursor);
+const hasGlobalCursor = !EMBEDDED && !!(window.__host && window.__host.onCursor);
 
 if (!hasGlobalCursor) {
   window.addEventListener('mousemove', (e) => {
-    mouse.tx = (e.clientX / window.innerWidth) * 2 - 1;
-    mouse.ty = (e.clientY / window.innerHeight) * 2 - 1;
+    mouse.tx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+    mouse.ty = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
+    if (EMBEDDED) {
+      document.body.style.cursor = isHeadZoneAt(e.clientX, e.clientY) ? 'pointer' : 'default';
+    }
   });
-  window.addEventListener('mouseleave', () => { mouse.tx = 0; mouse.ty = 0; });
+  window.addEventListener('mouseleave', () => {
+    mouse.tx = 0; mouse.ty = 0;
+    if (EMBEDDED) document.body.style.cursor = 'default';
+  });
 }
 
 /* 拖动 + 摸头微反馈区分：移动 <5px 且耗时 <350ms 视为轻点（摸头不误触拖动） */
-window.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  try {
-    if (window.__host && window.__host.wheelScale) {
-      window.__host.wheelScale(e.deltaY < 0 ? 1 : -1);
-    }
-  } catch (err) {}
-}, { passive: false });
+if (!EMBEDDED) {
+  window.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    try {
+      if (window.__host && window.__host.wheelScale) {
+        window.__host.wheelScale(e.deltaY < 0 ? 1 : -1);
+      }
+    } catch (err) {}
+  }, { passive: false });
+}
 
 let dragging = false;
 let dragOrigin = null;
@@ -70,9 +83,11 @@ window.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
   dragging = true;
   dragOrigin = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
-  try {
-    if (window.__host) window.__host.dragStart();
-  } catch (err) {}
+  if (!EMBEDDED) {
+    try {
+      if (window.__host) window.__host.dragStart();
+    } catch (err) {}
+  }
 });
 window.addEventListener('mousemove', (e) => {
   if (dragging && dragOrigin && !dragOrigin.moved) {
@@ -84,7 +99,9 @@ window.addEventListener('mousemove', (e) => {
 function finishDrag(e) {
   if (!dragging) return;
   dragging = false;
-  try { if (window.__host) window.__host.dragEnd(); } catch (err) {}
+  if (!EMBEDDED) {
+    try { if (window.__host) window.__host.dragEnd(); } catch (err) {}
+  }
   if (dragOrigin && !dragOrigin.moved && e &&
       (performance.now() - dragOrigin.t) < 350 &&
       isHeadZoneAt(e.clientX, e.clientY)) {
@@ -681,12 +698,23 @@ if (hasGlobalCursor) {
 function layout() {
   if (!model) return;
   const w = app.renderer.width, h = app.renderer.height;
+  if (w < 20 || h < 20) return;
   const box = measureRender();
   if (!box) return;
-  const s = (w * CROP.widthRatio) / box.w;
-  model.scale.set(s);
-  model.x = w / 2 - (box.x + box.w / 2) * s;
-  model.y = h * CROP.topPad - box.y * s;
+  if (EMBEDDED) {
+    const s = Math.min(
+      (w * CROP.widthRatio) / box.w,
+      (h * (1 - CROP.topPad)) / (box.h * CROP.bottomAnchor)
+    );
+    model.scale.set(s);
+    model.x = w / 2 - (box.x + box.w / 2) * s;
+    model.y = h - (box.y + box.h * CROP.bottomAnchor) * s;
+  } else {
+    const s = (w * CROP.widthRatio) / box.w;
+    model.scale.set(s);
+    model.x = w / 2 - (box.x + box.w / 2) * s;
+    model.y = h * CROP.topPad - box.y * s;
+  }
 }
 
 /* 10 档微表情静态目标表（零每帧分配；2026-11-26：引入狐耳、呆毛、眉毛参数） */
@@ -790,15 +818,16 @@ function tick() {
   const hair = hairPose(dt);                        // 头发波浪（直接驱动，不摇头）
   const imp = sampleEarImpulse(dt);                 // 狐耳/呆毛瞬态抖动脉冲
   const lip = stepLipSync(now, dt);                 // 字符级双参数真口型 + 标点微表情脉冲
+  const pg = samplePeekGlance(dt);                  // 窥屏斜瞄微动画
 
-  const ax = lerpTo('ax', mouse.x * 24);
-  const ay = lerpTo('ay', -mouse.y * 16 + emo.angleY);
-  const az = lerpTo('az', mouse.x * 6 + idleZ + emo.angleZ + lipMicro.tiltZ);
+  const ax = lerpTo('ax', clamp(mouse.x * 24 + pg.ax, -30, 30));
+  const ay = lerpTo('ay', clamp(-mouse.y * 16 + emo.angleY, -30, 30));
+  const az = lerpTo('az', clamp(mouse.x * 6 + idleZ + emo.angleZ + lipMicro.tiltZ + pg.az, -30, 30));
   setP('ParamAngleX', ax);
   setP('ParamAngleY', ay);
   setP('ParamAngleZ', az);
-  setP('ParamEyeBallX', lerpTo('ebx', mouse.x * 0.92));
-  setP('ParamEyeBallY', lerpTo('eby', -mouse.y * 0.8 + emo.eyeBallY));
+  setP('ParamEyeBallX', lerpTo('ebx', clamp(mouse.x * 0.92 + pg.ebx, -1, 1)));
+  setP('ParamEyeBallY', lerpTo('eby', clamp(-mouse.y * 0.8 + emo.eyeBallY + pg.eby, -1, 1)));
   setP('ParamBodyAngleX', lerpTo('bx', mouse.x * 7, 0.05));
   setP('ParamBodyAngleY', 0);
   setP('ParamBodyAngleZ', 0);
@@ -894,13 +923,20 @@ async function boot() {
     });
     app.ticker.add(tick);
     window.__ready = true;
-    initChatUI();          // 聊天控件（黑泡/热区/输入条）
+    if (!EMBEDDED) {
+      initChatUI();          // 独立桌宠模式：挂载黑泡/热区/输入条
+    } else if (window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'stage_ready' }, location.origin);
+      } catch (_e) {}
+    }
   } catch (e) {
     document.title = 'ERR ' + e;
   }
 }
 
 /* ---- 对外接口（供江风本体调用 / 调试） ---- */
+window.triggerPeekGlance = triggerPeekGlance;
 window.setEmotion = (name) => {
   const next = name || 'calm';
   const changed = next !== state.emotion;
@@ -1008,5 +1044,41 @@ window.onPetMsg = (text, msgSeq, secs, skipLip) => {
   _bubbleTimer = setTimeout(() => b.classList.remove('show'),
                             Math.max(3, (secs || 12)) * 1000);
 };
+
+/* ---- 嵌入舞台宿主桥（仅 ?embedded=1 时接收父窗 chat.js 实时指令 + 省电暂停） ---- */
+if (EMBEDDED) {
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== location.origin) return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'state') {
+      if (msg.emotion) window.setEmotion(msg.emotion);
+      if (typeof msg.talking === 'boolean') window.setTalking(msg.talking);
+      if (typeof msg.sleeping === 'boolean') window.setSleeping(msg.sleeping);
+    } else if (msg.type === 'lip_reset') {
+      window.resetLip();
+    } else if (msg.type === 'lip_chunk') {
+      if (msg.text) window.pushLipChunk(msg.text);
+    } else if (msg.type === 'peek_glance') {
+      triggerPeekGlance(msg.dir);
+    } else if (msg.type === 'cursor') {
+      if (state.sleeping) {
+        mouse.tx = 0; mouse.ty = 0;
+      } else {
+        mouse.tx = clamp(Number(msg.nx) || 0, -1, 1);
+        mouse.ty = clamp(Number(msg.ny) || 0, -1, 1);
+      }
+    } else if (msg.type === 'pause') {
+      if (msg.paused) {
+        app.ticker.stop();
+      } else {
+        app.ticker.start();
+        layout();
+      }
+    } else if (msg.type === 'relayout') {
+      layout();
+    }
+  });
+}
 
 boot().catch((e) => { document.title = 'ERR ' + e; });

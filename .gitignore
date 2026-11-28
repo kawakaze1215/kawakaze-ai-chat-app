@@ -1,0 +1,11 @@
+pet/node_modules/
+pet/model/
+pet/pos.json
+pet/chat_pos.json
+data/
+config.toml
+core_daemon.exe
+kawakaze.exe
+*.dat
+*.db
+*.log

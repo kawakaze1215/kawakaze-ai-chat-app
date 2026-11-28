@@ -42,9 +42,13 @@ let closeAction = 'ask';
 let mobileUrl = '';
 let petMsgSeq = 0;
 let petStreamedLip = false;
+let peekOn = true;
+let peekHotkey = 'Alt+Shift+K';
+let registeredHotkey = '';
+let lastPeekTriggerAt = 0;
 
-// 桌宠窗口尺寸与缩放（顶部预留 140px 透明气泡区，模型实际尺寸与原 380x500 一致）
-const PET_W = 380, PET_H = 640;
+// 独立 Q 版悬浮桌宠尺寸与缩放（顶部预留 ~125px 透明气泡区，左下内置正比 Live2D 另由 chat.html 承载）
+const PET_W = 280, PET_H = 380;
 let curW = PET_W, curH = PET_H;
 const SCALE_MIN = 0.5, SCALE_MAX = 2.0, SCALE_STEP = 0.08;
 let dragTimer = null;
@@ -234,14 +238,71 @@ function syncPetState(d) {
   if (cmds.length) pushToPet(cmds.join(';'));
 }
 
-function pushPetBubble(text, secs, skipLip = false) {
+function isChatHidden() {
+  return !chatWin || chatWin.isDestroyed() ||
+         !chatWin.isVisible() || chatWin.isMinimized() ||
+         !chatWin.isFocused();
+}
+
+function pushPetBubble(text, secs, skipLip = false, opts = null) {
   const t = String(text || '').trim();
   if (!t) return;
   petMsgSeq += 1;
+  const o = opts && typeof opts === 'object' ? opts : {};
   pushToPet(
     'window.onPetMsg&&window.onPetMsg(' +
-    JSON.stringify(t) + ',' + petMsgSeq + ',' + (Number(secs) || 12) + ',' + (!!skipLip) + ')'
+    JSON.stringify(t) + ',' + petMsgSeq + ',' + (Number(secs) || 12) + ',' +
+    (!!skipLip) + ',' + JSON.stringify(o) + ')'
   );
+}
+
+function registerPeekHotkey() {
+  try {
+    if (registeredHotkey) {
+      try { globalShortcut.unregister(registeredHotkey); } catch (_e) {}
+      registeredHotkey = '';
+    }
+    const hk = String(peekHotkey || '').trim();
+    if (!hk) return;
+    if (globalShortcut.register(hk, () => triggerPeekNow())) {
+      registeredHotkey = hk;
+    }
+  } catch (_e) {}
+}
+
+async function triggerPeekNow() {
+  const now = Date.now();
+  if (quitting || now - lastPeekTriggerAt < 3000) return;
+  lastPeekTriggerAt = now;
+  pushToPet('window.triggerPeekGlance&&window.triggerPeekGlance()');
+  try {
+    const res = await daemonRequest('POST', '/api/peek_now', {}, 45000);
+    if (!res || !res.ok) {
+      const msg = (res && res.error) || '当前无法看屏';
+      if (isPetOpen()) {
+        pushPetBubble(msg, 5, true, { peeked: false, markUnread: false });
+      } else {
+        try {
+          new Notification({
+            title: '江风',
+            body: msg,
+            icon: fs.existsSync(ICO_PATH) ? ICO_PATH : undefined,
+          }).show();
+        } catch (_e) {}
+      }
+    }
+  } catch (_e) {}
+}
+
+async function togglePeekOn(nextOn) {
+  peekOn = !!nextOn;
+  try {
+    const res = await daemonRequest('POST', '/api/set_peek', { on: peekOn });
+    if (res && typeof res.peek_on === 'boolean') {
+      peekOn = res.peek_on;
+    }
+  } catch (_e) {}
+  refreshTrayMenu();
 }
 
 function connectSSE() {
@@ -288,9 +349,21 @@ function handleDaemonEvent(event, data) {
     latestInit = data;
     closeAction = data.close_action || 'ask';
     mobileUrl = data.mobile_url || '';
+    if (typeof data.peek_on === 'boolean') peekOn = data.peek_on;
+    if (typeof data.peek_hotkey === 'string' && data.peek_hotkey.trim()) {
+      peekHotkey = data.peek_hotkey.trim();
+    }
     petStreamedLip = false;
+    registerPeekHotkey();
     refreshTrayMenu();
     syncPetState(data);
+  } else if (event === 'meta') {
+    if (typeof data.peek_on === 'boolean') {
+      peekOn = data.peek_on;
+      refreshTrayMenu();
+    }
+  } else if (event === 'peek_notice') {
+    pushToPet('window.triggerPeekGlance&&window.triggerPeekGlance()');
   } else if (event === 'user_msg') {
     petStreamedLip = false;
   } else if (event === 'chunk') {
@@ -330,19 +403,25 @@ function handleDaemonEvent(event, data) {
       talking: false,
     });
     if (data.content && !data.refuse && !data.noreply) {
-      pushPetBubble(data.content, data.bubble_secs, streamed);
+      pushPetBubble(data.content, data.bubble_secs, streamed, {
+        peeked: !!data.peeked,
+        markUnread: isChatHidden(),
+      });
     }
   } else if (event === 'proactive') {
     if (data.content) {
-      pushPetBubble(data.content, data.bubble_secs, false);
-      const hidden = !chatWin || chatWin.isDestroyed() ||
-                     !chatWin.isVisible() || chatWin.isMinimized();
+      const hidden = isChatHidden();
+      pushPetBubble(data.content, data.bubble_secs, false, {
+        peeked: !!data.peeked,
+        markUnread: hidden,
+      });
       if (hidden) {
         setUnreadBadge(true);
         try {
+          const prefix = data.peeked ? '👀 ' : '';
           const n = new Notification({
             title: '江风',
-            body: data.content.slice(0, 100),
+            body: (prefix + data.content).slice(0, 100),
             icon: fs.existsSync(ICO_PATH) ? ICO_PATH : undefined,
           });
           n.on('click', () => showChatWindow());
@@ -367,18 +446,29 @@ function saveJson(file, obj) {
   try { fs.writeFileSync(file, JSON.stringify(obj), 'utf8'); } catch (_e) {}
 }
 
+const STAGE_WIDTH = 300;
+let chatStageOn = true;
+
 function createChatWindow() {
   const posFile = path.join(PET_DIR, 'chat_pos.json');
   const saved = loadJson(posFile);
   const { workArea } = screen.getPrimaryDisplay();
-  const w = (saved && saved.w >= 360) ? saved.w : Math.min(460, Math.round(workArea.width * 0.28));
-  const h = (saved && saved.h >= 480) ? saved.h : Math.min(700, Math.round(workArea.height * 0.68));
-  const x = (saved && typeof saved.x === 'number') ? saved.x : Math.round(workArea.x + (workArea.width - w) / 2);
-  const y = (saved && typeof saved.y === 'number') ? saved.y : Math.round(workArea.y + (workArea.height - h) / 2);
+  const hasStageVer = !!(saved && saved.stageVer === 1);
+  chatStageOn = hasStageVer ? (saved.stageOn !== false) : true;
+  const defaultW = chatStageOn
+    ? Math.min(780, Math.round(workArea.width * 0.56))
+    : Math.min(460, Math.round(workArea.width * 0.28));
+  const w = (hasStageVer && saved && saved.w >= (chatStageOn ? 640 : 360))
+    ? saved.w : defaultW;
+  const h = (saved && saved.h >= 500) ? saved.h : Math.min(700, Math.round(workArea.height * 0.68));
+  let x = (saved && typeof saved.x === 'number') ? saved.x : Math.round(workArea.x + (workArea.width - w) / 2);
+  let y = (saved && typeof saved.y === 'number') ? saved.y : Math.round(workArea.y + (workArea.height - h) / 2);
+  x = Math.max(workArea.x, Math.min(x, workArea.x + workArea.width - w));
+  y = Math.max(workArea.y, Math.min(y, workArea.y + workArea.height - h));
 
   chatWin = new BrowserWindow({
     width: w, height: h, x, y,
-    minWidth: 360, minHeight: 480,
+    minWidth: chatStageOn ? 640 : 360, minHeight: 500,
     title: '江风',
     icon: fs.existsSync(ICO_PATH) ? ICO_PATH : undefined,
     frame: false,
@@ -392,7 +482,10 @@ function createChatWindow() {
   });
   chatWin.loadURL('http://127.0.0.1:' + staticPort + '/chat.html');
   chatWin.once('ready-to-show', () => chatWin.show());
-  chatWin.on('focus', () => setUnreadBadge(false));
+  chatWin.on('focus', () => {
+    setUnreadBadge(false);
+    pushToPet('window.clearUnreadFold&&window.clearUnreadFold()');
+  });
   chatWin.on('move', () => saveChatBounds(posFile));
   chatWin.on('resize', () => saveChatBounds(posFile));
   chatWin.on('close', (e) => {
@@ -406,7 +499,30 @@ function createChatWindow() {
 function saveChatBounds(posFile) {
   if (!chatWin || chatWin.isDestroyed() || chatWin.isMinimized()) return;
   const b = chatWin.getBounds();
-  saveJson(posFile, { x: b.x, y: b.y, w: b.width, h: b.height });
+  saveJson(posFile, {
+    x: b.x, y: b.y, w: b.width, h: b.height,
+    stageOn: chatStageOn, stageVer: 1,
+  });
+}
+
+function applyChatStageMode(on) {
+  const next = !!on;
+  if (!chatWin || chatWin.isDestroyed()) {
+    chatStageOn = next;
+    return;
+  }
+  const changed = next !== chatStageOn;
+  chatStageOn = next;
+  chatWin.setMinimumSize(chatStageOn ? 640 : 360, 500);
+  if (!changed || chatWin.isMaximized() || chatWin.isMinimized()) return;
+  const { workArea } = screen.getDisplayMatching(chatWin.getBounds());
+  const b = chatWin.getBounds();
+  const targetW = chatStageOn
+    ? Math.max(660, Math.min(b.width + STAGE_WIDTH, workArea.width))
+    : Math.max(360, Math.min(b.width - STAGE_WIDTH, workArea.width));
+  const targetX = Math.max(workArea.x, Math.min(b.x, workArea.x + workArea.width - targetW));
+  chatWin.setBounds({ x: targetX, y: b.y, width: targetW, height: b.height }, true);
+  saveChatBounds(path.join(PET_DIR, 'chat_pos.json'));
 }
 
 function showChatWindow() {
@@ -431,12 +547,12 @@ function handleChatCloseRequest() {
   }
 }
 
-// ---------- 窗口 2：透明 Live2D 桌宠窗（全功能复用 app.js） ----------
+// ---------- 窗口 2：透明 Q 版桌宠窗（全功能复用 chibi.html / chibi.js） ----------
 
 function savePetPos() {
   if (!petWin || petWin.isDestroyed()) return;
   const [x, y] = petWin.getPosition();
-  saveJson(path.join(PET_DIR, 'pos.json'), { x, y, s: +(curW / PET_W).toFixed(3), v: 2 });
+  saveJson(path.join(PET_DIR, 'pos.json'), { x, y, s: +(curW / PET_W).toFixed(3), v: 3 });
 }
 
 function fixPetBounds() {
@@ -475,22 +591,19 @@ function openPetWindow() {
   }
   const { workArea } = screen.getPrimaryDisplay();
   const saved = loadJson(path.join(PET_DIR, 'pos.json'));
+  const hasChibiPos = !!(saved && saved.v === 3);
   let scale = 1;
-  if (saved && typeof saved.s === 'number') {
+  if (hasChibiPos && typeof saved.s === 'number') {
     scale = Math.min(Math.max(saved.s, SCALE_MIN), SCALE_MAX);
     curW = Math.round(PET_W * scale);
     curH = Math.round(PET_H * scale);
   } else {
     curW = PET_W; curH = PET_H;
   }
-  let px = workArea.x + workArea.width - curW - 40;
+  let px = workArea.x + workArea.width - curW - 36;
   let py = workArea.y + workArea.height - curH - 12;
-  if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
-    let sy = saved.y;
-    // 兼容旧版 500px 高度的 pos.json：向上补出 140px 透明气泡区，让人物原地不动
-    if (saved.v !== 2) {
-      sy = Math.round(saved.y - (PET_H - 500) * scale);
-    }
+  if (hasChibiPos && typeof saved.x === 'number' && typeof saved.y === 'number') {
+    const sy = saved.y;
     const visible = screen.getAllDisplays().some((d) => {
       const a = d.workArea;
       return saved.x + curW > a.x + 30 && saved.x < a.x + a.width - 30 &&
@@ -514,7 +627,7 @@ function openPetWindow() {
     },
   });
   petWin.setAlwaysOnTop(true, 'screen-saver');
-  petWin.loadURL('http://127.0.0.1:' + staticPort + '/index.html');
+  petWin.loadURL('http://127.0.0.1:' + staticPort + '/chibi.html');
   petWin.on('resize', fixPetBounds);
 
   petWin.webContents.on('did-finish-load', () => {
@@ -647,11 +760,23 @@ function refreshTrayMenu() {
   const items = [
     { label: '打开聊天窗口', click: () => showChatWindow() },
     {
-      label: isPetOpen() ? '关闭桌宠' : '开启桌宠',
+      label: isPetOpen() ? '关闭 Q 版桌宠' : '开启 Q 版桌宠',
       click: () => (isPetOpen() ? closePetWindow() : openPetWindow()),
+    },
+    { type: 'separator' },
+    {
+      label: '给她看当前屏幕 (' + (peekHotkey || 'Alt+Shift+K') + ')',
+      click: () => triggerPeekNow(),
+    },
+    {
+      label: '允许主动窥屏 (10%)',
+      type: 'checkbox',
+      checked: !!peekOn,
+      click: (item) => togglePeekOn(item.checked),
     },
   ];
   if (mobileUrl) {
+    items.push({ type: 'separator' });
     items.push({
       label: '复制手机端链接',
       click: () => clipboard.writeText(mobileUrl),
@@ -687,6 +812,26 @@ function registerIPC() {
     return daemonRequest('POST', '/api/send', { text, image, source: 'chat' }, 30000);
   });
   ipcMain.handle('chat:memory', () => daemonRequest('GET', '/api/memory'));
+  ipcMain.handle('kawakaze:writeDiary', async () => {
+    try {
+      return await daemonRequest('POST', '/api/diary/write', {}, 45000);
+    } catch (err) {
+      return {
+        ok: false,
+        error: (err && err.message === 'timeout') ? '写日记超时，请稍后再试' : '连接核心异常',
+      };
+    }
+  });
+  ipcMain.handle('weather:refresh', async () => {
+    try {
+      return await daemonRequest('POST', '/api/weather/refresh', {}, 12000);
+    } catch (err) {
+      return {
+        ok: false,
+        error: (err && err.message === 'timeout') ? '获取天气超时' : '连接核心异常',
+      };
+    }
+  });
   ipcMain.handle('chat:setKey', (_e, payload) => {
     if (typeof payload === 'string') {
       return daemonRequest('POST', '/api/set_key', { api_key: payload });
@@ -706,6 +851,7 @@ function registerIPC() {
     return true;
   });
 
+  ipcMain.on('win:stageMode', (_e, on) => applyChatStageMode(on));
   ipcMain.on('win:minimize', () => { if (chatWin && !chatWin.isDestroyed()) chatWin.minimize(); });
   ipcMain.on('win:hide', () => { if (chatWin && !chatWin.isDestroyed()) chatWin.hide(); });
   ipcMain.on('win:requestClose', () => handleChatCloseRequest());
@@ -760,6 +906,7 @@ function registerIPC() {
 async function gracefulQuit() {
   if (quitting) return;
   quitting = true;
+  try { globalShortcut.unregisterAll(); } catch (_e) {}
   clearInterval(cursorTimer);
   clearInterval(dragTimer);
   if (sseReq) { try { sseReq.destroy(); } catch (_e) {} }
@@ -789,6 +936,9 @@ app.on('child-process-gone', (_e, details) => {
 });
 
 app.on('second-instance', () => showChatWindow());
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch (_e) {}
+});
 app.on('window-all-closed', () => { /* 托盘常驻，不自动退出 */ });
 
 if (gotLock) {
@@ -799,8 +949,13 @@ if (gotLock) {
       latestInit = await daemonRequest('GET', '/api/init');
       closeAction = latestInit.close_action || 'ask';
       mobileUrl = latestInit.mobile_url || '';
+      if (typeof latestInit.peek_on === 'boolean') peekOn = latestInit.peek_on;
+      if (typeof latestInit.peek_hotkey === 'string' && latestInit.peek_hotkey.trim()) {
+        peekHotkey = latestInit.peek_hotkey.trim();
+      }
 
       registerIPC();
+      registerPeekHotkey();
       initTray();
       createChatWindow();
       if (latestInit.pet_default_on !== false) {

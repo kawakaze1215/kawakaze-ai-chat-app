@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>江风 · 游戏中心</title>
+<style>
+:root {
+  --bg: #f3f7fa;
+  --bar: #e6eff5;
+  --card: #ffffff;
+  --ink: #223847;
+  --sub: #60788a;
+  --accent: #4c8db0;
+  --accent-dark: #377292;
+  --danger: #c94e4e;
+  --line: rgba(34, 65, 86, 0.14);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  background: var(--bg); color: var(--ink);
+}
+.game-app {
+  display: flex; flex-direction: column; width: 100%; height: 100%;
+  border: 1px solid rgba(34, 65, 86, 0.22);
+}
+.topbar {
+  -webkit-app-region: drag;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; gap: 8px;
+  background: linear-gradient(180deg, #eef5f9 0%, var(--bar) 100%);
+  border-bottom: 1px solid var(--line);
+}
+.top-left { display: flex; align-items: center; gap: 8px; }
+.title { font-size: 13.5px; font-weight: 700; }
+.badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 999px;
+  background: #e5ecef; color: #546a7a; font-weight: 600;
+}
+.badge.detected { background: #e3f4ea; color: #247849; }
+.badge.running { background: #dceefa; color: #1c6591; }
+.badge.error { background: #fdeaea; color: #b53636; }
+.top-right { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 4px; }
+.wbtn {
+  width: 26px; height: 26px; border: none; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: 14px;
+  cursor: pointer; display: grid; place-items: center;
+}
+.wbtn:hover { background: rgba(34, 65, 86, 0.1); }
+.wbtn.close:hover { background: #d96b6b; color: #fff; }
+
+.game-panel {
+  padding: 10px 12px; border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.72);
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: 48%; overflow-y: auto;
+}
+.empty-guide {
+  padding: 16px 12px; text-align: center; color: var(--sub);
+  font-size: 12.5px; line-height: 1.6;
+  background: #f8fbfd; border: 1px dashed var(--line); border-radius: 10px;
+}
+.plugin-card {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 10px; display: flex; flex-direction: column; gap: 7px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.plugin-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(76, 141, 176, 0.16);
+}
+.game-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer;
+}
+.game-title-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.game-name { font-size: 13px; font-weight: 700; }
+.game-ver { font-size: 10.5px; color: var(--sub); }
+.controls-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px;
+}
+.seg {
+  display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+  background: #fff;
+}
+.seg button {
+  border: none; background: transparent; padding: 4px 9px; font-size: 11.5px;
+  color: var(--sub); cursor: pointer;
+}
+.seg button.active { background: var(--accent); color: #fff; font-weight: 600; }
+.cfg-field {
+  display: inline-flex; align-items: center; gap: 4px; color: var(--sub); font-size: 11.5px;
+}
+.inp-sm {
+  border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px;
+  font-size: 11.5px; color: var(--ink); background: #fff; outline: none;
+  font-family: inherit;
+}
+select.inp-sm { cursor: pointer; padding-right: 4px; }
+.inp-sm:focus { border-color: var(--accent); }
+.btn {
+  border: 1px solid var(--line); background: #fff; color: var(--ink);
+  border-radius: 8px; padding: 4px 10px; font-size: 11.5px; cursor: pointer;
+}
+.btn:hover:not(:disabled) { background: #eef6fb; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-dark); }
+.btn.danger { background: var(--danger); color: #fff; border-color: transparent; font-weight: 600; }
+.btn.pin-on { background: #e3f0f8; color: var(--accent-dark); border-color: rgba(76, 141, 176, 0.45); font-weight: 600; }
+
+/* 迷你悬浮模式：只保留极简单行顶栏 + 纯对话区，叠在游戏上方不遮挡 */
+.game-app.mini .topbar { padding: 4px 8px; gap: 6px; flex-wrap: nowrap; }
+.game-app.mini .top-left { min-width: 0; flex: 1; overflow: hidden; }
+.game-app.mini .title { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.game-app.mini .top-right { flex-shrink: 0; gap: 3px; white-space: nowrap; }
+.game-app.mini .top-right .btn { padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+.game-app.mini .wbtn { width: 22px; height: 22px; font-size: 12px; }
+.game-app.mini #globalBadge,
+.game-app.mini #pinBtn,
+.game-app.mini #gameCards,
+.game-app.mini #chatBanner,
+.game-app.mini #refreshAllBtn { display: none !important; }
+.game-app.mini .chat-list { padding: 7px 8px; gap: 6px; }
+.game-app.mini .msg { max-width: 94%; padding: 5px 8px; font-size: 12px; line-height: 1.45; }
+.game-app.mini .composer { padding: 6px 8px; gap: 5px; }
+.game-app.mini .composer input { padding: 5px 8px; font-size: 12px; }
+.summary-box {
+  font-size: 11.5px; color: var(--sub); background: #f5f9fc;
+  border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; line-height: 1.45;
+}
+.logs-box {
+  font-size: 11px; color: #546c7d; max-height: 68px; overflow-y: auto;
+  background: #fafcfd; border: 1px dashed var(--line); border-radius: 7px;
+  padding: 4px 8px; line-height: 1.45;
+}
+.space-notice {
+  font-size: 11.5px; line-height: 1.45; border-radius: 7px; padding: 6px 8px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.space-notice.refused {
+  background: #fff7e6; border: 1px solid #ebc275; color: #6e4808;
+}
+.space-notice.deferred {
+  background: #edf7f1; border: 1px solid #9ed4b3; color: #1f5c3a;
+}
+.space-notice-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.chat-wrap {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg);
+}
+.chat-banner {
+  font-size: 11px; color: #4f6c80; background: #e8f2f8;
+  padding: 4px 12px; border-bottom: 1px solid var(--line);
+}
+.chat-list {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.msg {
+  max-width: 88%; padding: 7px 10px; border-radius: 10px;
+  font-size: 12.5px; line-height: 1.55; word-break: break-word; white-space: pre-wrap;
+}
+.msg.user {
+  align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px;
+}
+.msg.assistant {
+  align-self: flex-start; background: #fff; color: var(--ink);
+  border: 1px solid var(--line); border-bottom-left-radius: 3px;
+}
+.msg.alert {
+  background: #fff7e6; border-color: #ebc275; color: #6e4808;
+}
+.msg.digest {
+  background: #edf7f1; border-color: #9ed4b3; color: #1f5c3a;
+}
+.msg-meta { font-size: 10px; opacity: 0.65; margin-top: 2px; }
+
+.composer {
+  display: flex; gap: 6px; padding: 8px 10px;
+  border-top: 1px solid var(--line); background: #fff;
+}
+.composer input {
+  flex: 1; border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 10px; font-size: 12.5px; outline: none; font-family: inherit;
+}
+.composer input:focus { border-color: var(--accent); }
+.toast {
+  position: fixed; bottom: 56px; left: 50%; transform: translateX(-50%);
+  background: rgba(34, 61, 79, 0.9); color: #fff; font-size: 11.5px;
+  padding: 5px 12px; border-radius: 999px; opacity: 0;
+  pointer-events: none; transition: opacity 0.2s; z-index: 90;
+}
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="game-app" id="gameApp">
+  <div class="topbar">
+    <div class="top-left">
+      <span class="title" id="topTitle">江风 · 游戏中心</span>
+      <span class="badge" id="globalBadge">扫描插件中…</span>
+    </div>
+    <div class="top-right">
+      <button class="btn" id="refreshAllBtn" type="button" title="刷新全部游戏连接状态">刷新</button>
+      <button class="btn pin-on" id="pinBtn" type="button" title="窗口置顶（游戏内不沉底）">置顶</button>
+      <button class="btn" id="miniBtn" type="button" title="切换迷你悬浮对话窗 / 恢复全功能窗口">悬浮</button>
+      <button class="wbtn" id="minBtn" title="最小化">─</button>
+      <button class="wbtn close" id="closeBtn" title="关闭">✕</button>
+    </div>
+  </div>
+
+  <div class="game-panel" id="gameCards"></div>
+
+  <div class="chat-wrap">
+    <div class="chat-banner" id="chatBanner">独立游戏陪玩对话 · 纯内存不污染日常记忆；点「停止游玩」后自动生成 1 条游戏记忆小报</div>
+    <div class="chat-list" id="chatList"></div>
+    <div class="composer">
+      <input id="chatInp" type="text" placeholder="选择上方游戏并点击「开始一起玩」后，在这里和江风边玩边聊…（Enter 发送）" autocomplete="off">
+      <button class="btn primary" id="sendBtn" type="button">发送</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/game.js"></script>
+</body>
+</html>

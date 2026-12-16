@@ -1,0 +1,268 @@
+# 陪伴应用配置。改完保存，下次启动生效。
+
+[app]
+data_dir = "data"            # 相对 config.toml 所在目录
+persona_file = "soul.md"     # 人设文件名（在 data_dir 里）
+
+[model]
+# DeepSeek，OpenAI 兼容协议。api_key 填上后自动从占位回复切到真实模型
+base_url = "https://api.deepseek.com/v1"
+api_key = ""                 # 填 sk-xxx 后生效；留空 = 占位回复模式
+chat_model = "deepseek-flash"
+distill_model = "deepseek-flash"
+chat_thinking = false        # 聊天关思考模式：回复快数倍；想换高质量慢回复改 true
+auto_think_chars = 120       # 关思考模式下，单轮长输入（>=该字数，或>=一半字数且含倾诉情绪词）临时切深度思考；0=关闭
+distill_thinking = false     # 蒸馏同上
+web_search = true            # 路线1：遇到新话题/时效问题自动搜索（约5厘/次，仅成功计费）
+search_count = 3             # 每次搜索取几条结果
+timeout = 60
+retry_count = 1              # API 瞬时网络错误（DNS解析失败/断连/超时）自动重试次数；0=不重试
+retry_delay = 2              # 重试前等待秒数（瞬时抖动等一会再试）
+
+[chat]
+noreply = true               # 对话收尾后他补的短句（如互道晚安后再说"晚安"），她可判断不回，画面显示"（她没再说话）"；false=每句必回
+assist_phrase = "特批"       # A 模式授权口令（2026-11-12）：消息句首说"特批"+内容 → 本轮允许她替他办事（口令剥离不显示不入库）；平时按人设工具边界推回
+debounce_ms = 2200           # 输入连发防抖合并窗口（毫秒，2026-11-26）：连发多条短句自动合并为一轮；Ctrl+Enter/特批跳过；0=关闭立即发
+
+[emotion]                    # 短期情绪层（2026-11-03）：state_short.json，每轮更新吃心声，只影响接下来几轮的语气
+on = true
+calm_after_hours = 12        # 超过这个小时数没对话，程序直接把情绪归平静（0=关闭）
+fade_after_hours = 3         # 短期情绪经过几小时开始温和回落（<=0 关闭过渡）
+fade_deep_hours = 6          # 短期情绪经过几小时进入基本散去状态（满 calm_after_hours 彻底归平静）
+neglect_grace_days = 3       # 久不联系自然降温宽限期（天）
+neglect_daily_decay = 0.015  # 超宽限期后每天自然降温步长
+neglect_max_catchup_days = 3 # 隔多天首次开机单次最多补扣天数（防断崖）
+neglect_floor = 0.42         # 失联自然降温地板（只缓降回熟稔，绝不靠失联降成陌生人）
+
+[evolve]                     # 可读写成长札记（persona_evolve）：后台低频复盘沉淀关系与默契，零聊天延迟
+on = true                    # false = 关闭成长札记复盘与注入
+interval_days = 5            # 常规复盘最小间隔天数
+max_ops_per_run = 2          # 常规单次复盘最多生效的增量条数
+max_chars = 300              # 注入正文预算上限（不含固定标题与末尾仲裁句）
+
+[inner]                      # 心声双轨（2026-11-03）：[inner]…[/inner] 块只进 data\inner_log.txt，不上屏不入库；唯一出口=情绪更新
+on = true
+
+[solitary]                   # 独处快照：她的独立思绪，纯后台落盘；mood/drift 过河进 state_short
+                             # 2026-11-04 双触发器：A 离线型 + B 挂机型，A 优先（A 触发→B 当次作废重抽）
+on = true
+window_min = 2.5             # A 离线型：距他最后一条消息的随机窗口下限（小时）；他每开口即重抽
+window_max = 3.0             # A 随机窗口上限；触发后下次同区间随机
+b_window_min = 3.0           # B 挂机型：距江风启动的随机窗口下限（小时），不受聊天影响
+b_window_max = 3.5           # B 随机窗口上限；重启后 B 重新倒计时
+# ---- 素材轮盘（2026-11-04 多样化版，不分 A/B；整数配比）----
+heart_weight = 30            # 心内型：想他/心结
+daydream_weight = 40         # 杂想型：时段+自己的小日子
+web_weight = 30              # 网搜型：先上网看一眼再放空
+# ---- 网搜话题种子来源（web_weight 内的配比；池空自动降级日常池）----
+seed_her = 40                # 她的兴趣（interests.json 按强度加权抽）
+seed_user = 30               # 他的画像（profiles 表抽一条）
+seed_daily = 10              # 日常生活池
+seed_chat = 10               # 聊过的内容随机抽一句
+seed_rand = 10               # 随机杂题池
+# ---- 深夜自由网逛（2026-11-05：你睡觉时她自由刷网攒见闻）----
+deep_night_start = 1         # 深夜时段起点（点，24h 制）
+deep_night_end = 6           # 深夜时段终点（点）；支持跨天如 22-6
+deep_night_interval = 30     # 深夜触发间隔（分钟）；深夜豁免 2.5h 全局频控
+night_heart_weight = 10      # 深夜素材：想他
+night_daydream_weight = 20   # 深夜素材：杂想
+night_web_weight = 70        # 深夜素材：网搜（她主要在刷网）
+# ---- 午后自由放空（2026-11-08：下午 1:00~14:30 多次快照，写法同深夜）----
+afternoon_start = 13         # 午后时段起点（小时，支持小数）
+afternoon_end = 14.5         # 午后时段终点（14.5 = 14:30）
+afternoon_interval = 30      # 午后触发间隔（分钟）；同深夜豁免 2.5h 全局频控
+afternoon_heart_weight = 20      # 午后素材：想他
+afternoon_daydream_weight = 30   # 午后素材：杂想
+afternoon_web_weight = 50        # 午后素材：网搜（轻刷网为主）
+
+[daily_arc]                  # 当日生活线（2026-11-26 #8）：每天起床后生成 3 段她自己的独处小安排（上午/下午/晚上）
+on = true                    # false = 关闭当日生活线（不生成也不注入）
+wake_hour = 8                # 最早生成时刻（24h 制小时，默认 8 点后首次心跳生成，当日只生成一次）
+
+[diary]                      # 江风的每日日记（2026-11-28）：每晚按当日真实对话/生活线/情绪落笔，私密隔离不回注对话
+on = true                    # false = 关闭每日日记自动生成
+write_hour = 23              # 晚间最早自动落笔时刻（24h 制小时，默认 23 点后首次心跳生成）
+backfill_yesterday = true    # 昨晚提前关机错过时，次日开机静默补写昨天那一篇
+
+[backup]                     # 每周本地自动滚存热备（2026-11-28）：SQLite 在线热备 + 状态 JSON（不含密钥与图片）
+on = true                    # false = 关闭自动备份
+interval_days = 7            # 两次备份最小间隔天数（默认 7 天）
+keep_count = 6               # 最多保留最近几份备份目录（超出自动清理）
+
+[upcoming]                   # 跨周小约定回响（2026-11-28 #5）：蒸馏顺手抽未来日程，今明两天自然问一句
+on = true                    # false = 关闭抽取与提醒
+
+[presence]                   # 轻量前台白名单感知（2026-11-28 #3）：纯本地读进程名，零截屏、零 Token
+on = true                    # false = 关闭前台感知（同步关闭自动窥屏门卫）
+min_game_minutes = 20        # 连续玩游戏满多少分钟退出后，允许触发一次克制接话
+game_exit_cooldown_min = 60  # 退游戏接话冷却（分钟）
+late_night_minutes = 90      # 凌晨 1~5 点连续盯编辑器/文档满多少分钟，桌宠表情轻带无语/担心
+
+[peek]                       # 探头看屏（2026-11-28 #1）：全局热键手动看屏 + 主动搭话 10% 白名单窥屏（用完即焚不落盘）
+on = true                    # 主动 10% 窥屏开关（托盘右键可随时一键开关）
+prob = 0.10                  # 主动空档搭话时触发白名单窥屏的概率（0.10 = 10%）
+hotkey = "Alt+Shift+K"       # 全局热键：随时给她看当前活动窗口（不强切聊天窗）
+
+[media]                      # 极简一起听歌（2026-11-28 #4）：纯本地读播放器标题，没放歌时零注入
+on = true                    # false = 关闭听歌感知
+repeat_threshold = 3         # 同一首歌循环/复播满几次记入 data/music_taste.json（最多留 20 首）
+
+[weather]                    # 动态本地天气与画框天空可视化（2026-11-28）：免 Key，国内直连定位 + Open-Meteo
+on = true                    # false = 关闭天气拉取（画框仍保留纯本地时间日月天色）
+city = ""                    # 留空=自动识别当地真实城市；手动填城市名（如"南京"）则锁定该城
+fallback_city = "南京"       # 定位失败时的兜底城市
+fallback_lat = 32.0617       # 兜底纬度
+fallback_lon = 118.7778      # 兜底经度
+refresh_minutes = 30         # 自动刷新间隔（分钟）
+alert_on = true              # 下雨/下雪/寒风突变时允许主动发一句温和提醒
+alert_cooldown_hours = 6     # 天气提醒最小冷却（小时；每天最多提醒 1 次）
+
+[interests]                  # 她的小兴趣（2026-11-13 v3 发展型）：产生→深化→分档→注入/开场→衰减沉睡→复活
+on = true
+initial_strength = 0.35      # 新兴趣初始强度（0.35 起步，熬过一轮深化才够格竞争）
+bump_gain = 0.2              # 每次提到加深（含对话里你或她提到）
+deepen_gain = 0.15           # 深化一次加深
+decay_hours = 168            # 超过这么多小时没提到 → 开始衰减（7 天）
+decay_step = 0.25            # 每次衰减量
+min_strength = 0.3           # 无 note 条目的删除线
+dormant_strength = 0.3       # 沉睡条目的强度地板
+notes_max = 6                # 每条兴趣最多存几层想法（老的挤掉）
+events_max = 5               # 程序记账的事件上限
+similar_min = 2              # 2-gram 交集达到几个视为同一东西（去重）
+new_per_day = 2              # 每日新建兴趣上限（超了丢弃；0/负=不限）
+sleep_after_days = 14        # 强度见底且这么多天没碰 → 沉睡（不删）
+purge_after_days = 30        # 沉睡这么多天没被叫醒 → 删除
+revive_chance = 0.35         # 每日复活抽签概率（平均 3 天醒一条）
+revive_strength = 0.45       # 复活后的强度
+recall_gap_days = 7          # "偶尔想起"位同一条冷却天数
+inject_light_top = 3         # light 档最多显示几条
+cooldown_hours = 48          # 主动提起（gap 开场）同一条冷却
+deepen_gap_hours = 24        # 每日深化间隔
+deepen_daily = true          # 每日深化开关
+sights_inject = "share"      # 见闻库注入挡位（三挡，攒多少不影响）：
+                             #   "off"   = 只存不用（白天分享仅话题词）
+                             #   "share" = 只给 C 随手分享注入（她说的内容真实有据，放空仍现场搜）
+                             #   "all"   = 预留全档（C 分享+放空都用见闻）
+
+[distill]
+interval_minutes = 90        # 定时蒸馏兑底（挂着不聊也蒸馏；0=关闭，只靠会话结束/满轮数）
+exit_timeout_seconds = 25    # 退出蒸馏限时（秒）：超时快速退出不置位，下次启动自动补蒸馏；0=不限时
+
+[session]
+timeout_minutes = 30         # 间隔超过这个分钟数算新会话
+distill_turns = 40           # 单会话满这个轮数，中途触发一次蒸馏
+fresh_tail = 10              # 最近 K 条消息永远原文进上下文
+max_history_chars = 24000    # 滚动窗口字符预算（粗估 1 汉字约 1 token）
+
+[retrieve]
+top_k = 6                    # 检索注入的记忆条数上限
+decay_days = 30              # 时间加权的衰减基准（天）
+# ---- 轻量向量混合检索（2026-11-26，BLOB + FTS5 RRF 融合；关闭或未开通时自动无缝走 #6 中文滑窗）----
+vector_on = true             # 复用火山方舟 Key（在方舟控制台开通向量模型即刻生效，未开通静默降级零报错）
+embed_base_url = "https://ark.cn-beijing.volces.com/api/v3"
+embed_api_key = ""           # 留空自动复用下方 [vision] api_key；若改用硅基流动等其他平台可单独填 Key
+embed_model = "doubao-embedding-vision-251215"
+embed_timeout = 2.5          # 前台对话向量检索止损超时（秒）；超时静默降级 FTS5，后台批量仍为 12s
+vector_min_sim = 0.30        # 余弦相似度过滤门槛（低于此值视为噪声）
+follow_up_lookup = true      # 受控两步有界二次补查（回忆/旧事/细节追问时按需查日期区间或展开原话上下文）
+
+[vision]                     # 看图能力（2026-11-26 #5：Ctrl+V 贴截图 / 拖图 / 选图）
+on = true                    # 总开关（填入下方 api_key 后自动生效）
+mode = "direct"              # "direct" = 发图单轮直连多模态（亲眼看图+隐形图意衔接 DeepSeek） | "relay" = 视觉详单交 DeepSeek 回答（100%纯血口风）
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+api_key = ""                 # ← 把你新生成的火山方舟 API Key 填在引号里（形如 ark-xxxx）
+model = "doubao-seed-2-1-pro-260915"
+thinking = false             # 默认关闭深度思考：更快且省输出 Token
+timeout = 60
+max_side = 1280              # 发送前图片最长边压缩上限（像素）
+
+[proactive]
+enabled = true               # 主动搭话总开关
+proactive_two_step = true    # 后台主动消息二次思考酝酿（纯内存选材+润色，无话可聊优雅跳过；超时静默降级单步）
+require_device_or_highlight = true  # 空间因果驱动：平时仅限选中手机/电脑或4类高光事件触发
+cooldown_hours = 3           # 空间日常主动消息最小冷却间隔（小时）
+morning_window = ["09:00", "09:25"]  # 早安作息锚点随机窗口
+night_window = ["23:20", "23:45"]    # 晚安作息锚点随机窗口
+times = ["09:00", "23:30"]   # 兼容兜底时刻
+gap_window_min = 20          # 空档型触发（三合一）：距他最后一条消息多久后随机触发一次（分钟，窗口下限）
+gap_window_max = 45          # 随机窗口上限；一轮离席只触发一次，他再说话才重抽
+urge_threshold = 0.5         # 主动门控（2026-11-03 回归）：自报冲动低于此值不发送（定点豁免必发）；0=关闭回触发即发
+quiet_hours = "1:00-8:00"    # 免打扰时段（空档型到点作废不补；定点不受限）
+urge_base = { clock = 0.55, gap = 0.55 }
+                             # 各触发源的冲动起点：分越高她说得越热（语气词/话多），情绪冷时自报低→会被门控拦下（冷淡期自发消失）
+reply_grace_minutes = 30     # D 方案（2026-11-15）：她主动后多少分钟内他开口，不看内容直接算"已回"；
+                             # 0 = 关闭（只按内容接话判定）。调大更宽松，封嘴会更少触发
+reply_window_hours = 24      # B 方案追溯窗口：超过这个时长仍未回的主动消息不再补标
+
+[pet]                        # B1 立绘区（2026-11-11）：聊天窗顶部的她的状态小卡（色块占位，素材到位自动换图）
+on = true                    # false = 整条立绘区隐藏
+min_display_ms = 2000        # 状态最少停留毫秒数（防相邻状态高频抖动闪脸；GREET/OFFLINE 紧急态不受限）
+
+[pet2]                       # 桌面 Q 版悬浮桌宠（2026-11-28）：与左侧内置 Live2D 并行，情绪/说话/口型/睡眠实时同步
+on = true                    # 启动 exe 时自动拉起 Q 版桌宠（可点聊天窗顶栏「桌宠」或托盘随时开关）
+home = "pet"    # 桌宠文件夹（相对 exe 目录，含 node_modules 与 model）
+bubble_secs = 12             # 黑色对话泡停留秒数（2026-11-15 聊天控件；0→也按 3 秒兜底，页面端钳制）
+
+[ui]
+portrait_height = 160        # 立绘区高度（像素）；0 = 隐藏；150% 缩放屏觉得小可改 200+
+dev_tools = false            # 公开版默认关闭开发者检修按钮
+
+[mobile]                     # 手机服务（2026-11-20 路线①最小验证版：同 Wi-Fi 局域网）
+on = false                   # 默认关闭局域网暴露；如需手机直连改为 true 并重启
+port = 8787                  # 电脑端监听端口；key 在 data\mobile_key.txt 自动生成
+                             # 手机与电脑须同一 Wi-Fi；异网直连是二期（Tailscale 穿透）
+
+[space]                      # 虚拟数字空间（2026-11-29）：房间树/生理数值/自主生活/合并放空路由
+enabled = true               # 总开关：false 时完全退回原版纯聊天与原版放空
+inject_in_chat = true        # 聊天时是否在末尾注入单行空间快照
+drive_solitary = true        # 放空时是否由空间物体与外出地点的 trigger_mode 驱动
+step_min_minutes = 25        # 方案 B 普通自主切换最小间隔（分钟，0 Token）
+step_max_minutes = 45        # 方案 B 普通自主切换最大间隔（分钟）
+chat_hold_minutes = 15       # 聊完天后保持"看手机/电脑"状态多久再恢复自由活动
+prop_gui_enabled = true      # 桌宠手账风 SVG 道具贴纸开关
+prop_assets_dir = "data/space_assets"
+prop_default_ms = 90000      # 桌宠道具贴纸默认停留毫秒数
+prop_consume_ms = 45000      # 吃喝类道具贴纸停留毫秒数
+prop_timeout_sec = 15        # SVG 生成超时秒数（超时用兜底图标）
+somatic_on = true            # 微体感余温与平滑衰减感知开关（0 Token 本地只读渲染）
+
+[image_gen]                  # 江风主动发图（2026-11-29）：复用火山方舟 Key 调 Seedream 或用本地图库 data/her_photos/
+on = true                    # false = 关闭她主动发图
+mode = "ark_seedream"        # "ark_seedream"（文生图） | "local_pool"（从 data/her_photos/ 选图）
+model = "doubao-seedream-5-0-pro-260628"  # 火山方舟 Seedream 模型 ID（或控制台接入点 ep-xxxx）
+api_key = ""                 # 留空自动复用 [vision] 的火山方舟 API Key
+size = "2K"
+timeout = 45
+proactive_on = true          # 允许空间高光事件主动配图
+proactive_daily_limit = 2    # 每天最多主动发 2 张图
+proactive_cooldown_hours = 4 # 两次主动发图最小间隔（小时）
+
+[aliases]
+# 昵称与全称，检索时双向展开；加一行保存即生效
+"V3" = "维多利亚3"
+"EU5" = "欧陆风云5"
+"火纹" = "火焰之纹章"
+"舟游" = "明日方舟"
+
+[douyin]                           # 抖音官方 CLI（douyin-open-cli）测试版接入：白名单本体直连 + 陌生人无状态回复 + 放空轻度刷抖音
+on = false                         # 公开版默认关闭抖音 CLI 桥接
+dry_run = true                     # 测试期预演模式：只走全链路记审计日志不真发；验收稳妥后改 false
+cli_path = ""                      # 按需填写本机 douyin-open-cli.exe 路径
+cli_timeout_sec = 12               # 单次 CLI 子进程硬超时（秒）
+whitelist_ids = ""                 # 按需填写你自己的抖音账号 ID
+poll_idle_sec = 90                 # 平时低频轮询间隔（秒）
+poll_active_sec = 15               # 白名单用户刚发消息后活跃轮询间隔（秒）
+active_window_sec = 300            # 活跃轮询窗口期（秒）
+stranger_auto_reply = true         # 陌生人私信无人值守自动回复开关
+stranger_comment_auto_reply = true # 自发视频陌生人评论无人值守自动回复开关
+stranger_daily_cap = 30            # 陌生人全天自动回复总上限（私信+评论合计）
+stranger_user_cooldown_sec = 600   # 同一陌生人冷却时间（秒，默认 10 分钟最多回 1 次）
+avatar_dm_on = true                # 陌生人短窗对话开关（当前私信拉取等 CLI 后续支持，评论区已双轨生效）
+avatar_dm_session_ttl_sec = 1800   # 陌生人纯内存上下文过期时间（秒，默认 30 分钟）
+avatar_dm_max_turns = 3            # 单个陌生人纯内存保留的最近对话轮数（防长上下文注入风险）
+solitary_douyin_ratio = 25         # 放空网搜轮次中分流刷抖音的概率（0~100）
+
+[games.rimworld]                   # RimWorld MCP 游戏陪玩接入（纯内存游戏窗，不污染日常记忆）
+url = "http://127.0.0.1:9877"# 本地 RimWorldMCP HTTP+SSE 服务地址
+mode = "auto"# copilot=陪玩直控 | auto=自主游玩
+auto_interval_sec = 40# auto 自主游玩决策间隔（秒，范围 15~300）

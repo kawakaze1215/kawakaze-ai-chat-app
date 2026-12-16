@@ -19,6 +19,13 @@ const ctxMenuEl = document.getElementById('ctx-menu');
 const ctxPatrolBtn = document.getElementById('ctx-patrol');
 const ctxPatBtn = document.getElementById('ctx-pat');
 const ctxHideBubbleBtn = document.getElementById('ctx-hide-bubble');
+const IS_ROOM_EMBED = new URLSearchParams(window.location.search).get('embed') === 'room';
+let roomWalking = false;
+if (IS_ROOM_EMBED) {
+  [bubbleEl, unreadFoldEl, hotzoneEl, inputbarEl, ctxMenuEl, document.getElementById('prop-sticker')].forEach((el) => {
+    if (el) el.style.display = 'none';
+  });
+}
 
 // 逻辑渲染坐标系（人物稳稳居中在窗口下部 ~68% 区域，底部落脚 y=277，上方留出完整气泡区）
 const LOGICAL_W = 220;
@@ -956,7 +963,22 @@ function renderFrame(now, lipActive, relaxedEyes) {
   ctx.restore();
 }
 
-/* ---------- 像素级透明穿透 & UI 热区判定 ---------- */
+/* ---------- 像素级透明穿透 & UI 热区判定（轻量包围盒粗筛 + 坐标未变跳过回读） ---------- */
+let _lastIgnoreState = null;
+let _lastHitCx = null;
+let _lastHitCy = null;
+let _lastHitOpaque = false;
+let _lastHitSampleAt = 0;
+let _lastInsideState = false;
+
+function setHostIgnoreMouse(ignore) {
+  if (!window.__host || !window.__host.setIgnoreMouse) return;
+  const next = !!ignore;
+  if (next === _lastIgnoreState) return;
+  _lastIgnoreState = next;
+  try { window.__host.setIgnoreMouse(next); } catch (_e) {}
+}
+
 function isPointInRect(cx, cy, el) {
   if (!el) return false;
   const st = getComputedStyle(el);
@@ -973,41 +995,94 @@ function isOverInteractiveUI(cx, cy) {
   return false;
 }
 
+function isInsideCharacterCoarseBBox(cx, cy) {
+  const scale = Math.min(canvasW / LOGICAL_W, canvasH / LOGICAL_H);
+  const offX = canvasW / 2 - CHAR_OX * scale;
+  const offY = (canvasH - LOGICAL_H * scale) / 2 + CHAR_OY * scale;
+  const lx = (cx - offX) / Math.max(scale, 0.01) - state.posX;
+  const ly = (cy - offY) / Math.max(scale, 0.01) - springs.dropY.x;
+  // 含狐尾/发丝/耳尖/呼吸微摆的宽松逻辑包围盒（外围完全透明区直接免读 GPU 像素）
+  return lx >= 132 && lx <= 298 && ly >= 42 && ly <= 292;
+}
+
 function isOpaqueAt(cx, cy) {
+  if (!isInsideCharacterCoarseBBox(cx, cy)) {
+    _lastHitCx = cx;
+    _lastHitCy = cy;
+    _lastHitOpaque = false;
+    _lastHitSampleAt = performance.now();
+    return false;
+  }
+  const now = performance.now();
+  const moved = (_lastHitCx === null || _lastHitCy === null || Math.abs(cx - _lastHitCx) >= 1 || Math.abs(cy - _lastHitCy) >= 1);
+  // 光标未移动且角色未在巡逻/拎起摆动时复用上次采样结果，避免 20Hz 同步 getImageData 抖动
+  const dynamicMotion = state.patrol || state.dragging || Math.abs(springs.dropY.x) > 1;
+  if (!moved && (!dynamicMotion || (now - _lastHitSampleAt) < 120)) {
+    return _lastHitOpaque;
+  }
   const px = Math.round(cx * dpr);
   const py = Math.round(cy * dpr);
-  if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return false;
+  if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) {
+    _lastHitCx = cx; _lastHitCy = cy; _lastHitOpaque = false; _lastHitSampleAt = now;
+    return false;
+  }
   const r = Math.max(2, Math.round(4 * dpr));
-  const pts = [
-    [px, py],
-    [clamp(px - r, 0, canvas.width - 1), py],
-    [clamp(px + r, 0, canvas.width - 1), py],
-    [px, clamp(py - r, 0, canvas.height - 1)],
-    [px, clamp(py + r, 0, canvas.height - 1)],
-  ];
+  const x0 = clamp(px - r, 0, canvas.width - 1);
+  const y0 = clamp(py - r, 0, canvas.height - 1);
+  const x1 = clamp(px + r, 0, canvas.width - 1);
+  const y1 = clamp(py + r, 0, canvas.height - 1);
+  const sw = Math.max(1, x1 - x0 + 1);
+  const sh = Math.max(1, y1 - y0 + 1);
+  let opaque = false;
   try {
-    for (let i = 0; i < pts.length; i++) {
-      const a = ctx.getImageData(pts[i][0], pts[i][1], 1, 1).data[3];
-      if (a > 14) return true;
+    // 单次小块采样替代 5 次同步 getImageData 调用
+    const data = ctx.getImageData(x0, y0, sw, sh).data;
+    const cxOff = px - x0, cyOff = py - y0;
+    const checkPts = [
+      [cxOff, cyOff],
+      [0, cyOff],
+      [sw - 1, cyOff],
+      [cxOff, 0],
+      [cxOff, sh - 1],
+    ];
+    for (let i = 0; i < checkPts.length; i++) {
+      const idx = (checkPts[i][1] * sw + checkPts[i][0]) * 4 + 3;
+      if (data[idx] > 14) {
+        opaque = true;
+        break;
+      }
     }
   } catch (_e) {
-    return true;
+    opaque = true;
   }
-  return false;
+  _lastHitCx = cx;
+  _lastHitCy = cy;
+  _lastHitOpaque = opaque;
+  _lastHitSampleAt = now;
+  return opaque;
 }
 
 function updateMousePassThrough(cx, cy, inside) {
   if (!window.__host || !window.__host.setIgnoreMouse) return;
-  if (state.dragging) { window.__host.setIgnoreMouse(false); return; }
+  if (state.dragging) { setHostIgnoreMouse(false); return; }
   if (inputbarEl && inputbarEl.classList.contains('open')) {
-    window.__host.setIgnoreMouse(false); return;
+    setHostIgnoreMouse(false); return;
   }
   if (ctxMenuEl && ctxMenuEl.classList.contains('open')) {
-    window.__host.setIgnoreMouse(false); return;
+    setHostIgnoreMouse(false); return;
   }
-  if (!inside) { window.__host.setIgnoreMouse(false); return; }
+  if (!inside) {
+    _lastInsideState = false;
+    setHostIgnoreMouse(false);
+    return;
+  }
+  if (!_lastInsideState) {
+    _lastInsideState = true;
+    _lastHitCx = null;
+    _lastHitCy = null;
+  }
   const hit = isOverInteractiveUI(cx, cy) || isOpaqueAt(cx, cy);
-  window.__host.setIgnoreMouse(!hit);
+  setHostIgnoreMouse(!hit);
 }
 
 /* ---------- 交互：拖拽拎起摆锤 / 摸头粒子 / 滚轮缩放 / 右键菜单 ---------- */
@@ -1042,6 +1117,18 @@ function triggerHeadPat(clientX = canvasW * 0.5, clientY = canvasH * 0.42) {
     kickEars(1.25);
     spawnParticles(clientX, clientY, false);
     state.patUntil = now + 2.2;
+  }
+  if (!IS_ROOM_EMBED && window.__host && window.__host.spaceTouch) {
+    try {
+      window.__host.spaceTouch('pat').then((res) => {
+        if (res && res.flipped_to_ruffled) {
+          state.displayEmo = 'angry';
+          state.patUntil = (performance.now() / 1000) + 2.4;
+          kickEars(1.15);
+          spawnParticles(clientX, clientY, true);
+        }
+      }).catch(() => {});
+    } catch (_e) {}
   }
 }
 
@@ -1152,9 +1239,7 @@ window.addEventListener('contextmenu', (e) => {
   ctxMenuEl.style.left = `${x}px`;
   ctxMenuEl.style.top = `${y}px`;
   ctxMenuEl.classList.add('open');
-  if (window.__host && window.__host.setIgnoreMouse) {
-    window.__host.setIgnoreMouse(false);
-  }
+  setHostIgnoreMouse(false);
 });
 
 window.addEventListener('mousedown', (e) => {
@@ -1193,7 +1278,7 @@ function initUI() {
 
   function openBar() {
     closeCtxMenu();
-    if (window.__host && window.__host.setIgnoreMouse) window.__host.setIgnoreMouse(false);
+    setHostIgnoreMouse(false);
     inputbarEl.classList.add('open');
     hotzoneEl.style.display = 'none';
     setTimeout(() => chatinputEl.focus(), 30);
@@ -1218,6 +1303,7 @@ function initUI() {
   hotzoneEl.addEventListener('click', openBar);
   chatsendEl.addEventListener('click', send);
   chatinputEl.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') send();
     else if (e.key === 'Escape') closeBar();
   });
@@ -1302,6 +1388,143 @@ window.onPetMsg = (text, msgSeq, secs, skipLip, opts) => {
   }, Math.max(3, (secs || 12)) * 1000);
 };
 
+let _propTimer = null;
+window.hideProp = () => {
+  if (_propTimer) { clearTimeout(_propTimer); _propTimer = null; }
+  const box = document.getElementById('prop-sticker');
+  if (box) box.classList.remove('show', 'draw-anim');
+};
+
+const _SVG_ALLOWED_TAGS = new Set([
+  'svg', 'g', 'defs', 'clippath', 'mask', 'pattern', 'symbol',
+  'lineargradient', 'radialgradient', 'stop',
+  'path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline',
+  'text', 'tspan', 'title', 'desc',
+  'filter', 'fegaussianblur', 'fedropshadow', 'feoffset', 'fecolormatrix',
+  'femerge', 'femergenode', 'feblend', 'feflood', 'fecomposite',
+]);
+const _SVG_ALLOWED_ATTRS = new Set([
+  'id', 'class', 'viewbox', 'xmlns', 'width', 'height',
+  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'dx', 'dy',
+  'd', 'points', 'transform',
+  'fill', 'fill-opacity', 'fill-rule',
+  'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin',
+  'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
+  'opacity', 'clip-path', 'clip-rule', 'mask', 'filter',
+  'offset', 'stop-color', 'stop-opacity', 'gradientunits', 'gradienttransform', 'spreadmethod',
+  'preserveaspectratio', 'patternunits', 'patterntransform', 'maskunits', 'clippathunits',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+  'pointer-events', 'visibility', 'display', 'style',
+  'stddeviation', 'in', 'in2', 'result', 'mode', 'values', 'type', 'operator', 'flood-color', 'flood-opacity',
+  'vector-effect', 'shape-rendering', 'paint-order', 'aria-label', 'aria-hidden', 'role',
+]);
+const _SVG_URL_ATTRS = new Set(['clip-path', 'mask', 'filter', 'fill', 'stroke']);
+
+function sanitizeSvgStyle(val) {
+  const s = String(val || '');
+  if (!s) return '';
+  if (/(?:expression\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i.test(s)) return '';
+  if (/url\s*\(\s*['"]?\s*(?!#)/i.test(s)) return '';
+  return s;
+}
+
+function sanitizeSvgElement(el) {
+  if (!el || el.nodeType !== 1) return null;
+  const tag = String(el.localName || el.nodeName || '').toLowerCase();
+  if (!_SVG_ALLOWED_TAGS.has(tag)) return null;
+  const attrs = Array.from(el.attributes || []);
+  for (let i = 0; i < attrs.length; i++) {
+    const attr = attrs[i];
+    const name = String(attr.name || '');
+    const lower = name.toLowerCase();
+    const val = String(attr.value || '').trim();
+    if (lower.startsWith('on')) {
+      el.removeAttribute(name);
+      continue;
+    }
+    if (lower === 'href' || lower === 'xlink:href') {
+      if (!/^#[A-Za-z_][A-Za-z0-9_.:-]*$/.test(val)) el.removeAttribute(name);
+      continue;
+    }
+    if (lower.startsWith('data-')) {
+      if (!/^data-[a-z0-9_-]+$/i.test(lower)) el.removeAttribute(name);
+      continue;
+    }
+    if (!_SVG_ALLOWED_ATTRS.has(lower)) {
+      el.removeAttribute(name);
+      continue;
+    }
+    if (lower === 'style') {
+      const cleanStyle = sanitizeSvgStyle(val);
+      if (cleanStyle) el.setAttribute(name, cleanStyle);
+      else el.removeAttribute(name);
+      continue;
+    }
+    if (_SVG_URL_ATTRS.has(lower) && /url\s*\(/i.test(val) && !/^url\(\s*['"]?#[A-Za-z_][A-Za-z0-9_.:-]*['"]?\s*\)$/i.test(val)) {
+      el.removeAttribute(name);
+    }
+  }
+  const children = Array.from(el.childNodes || []);
+  for (let i = 0; i < children.length; i++) {
+    const ch = children[i];
+    if (ch.nodeType === 1) {
+      if (!sanitizeSvgElement(ch)) ch.remove();
+    } else if (ch.nodeType !== 3) {
+      ch.remove();
+    }
+  }
+  return el;
+}
+
+window.showProp = (payload) => {
+  if (!payload || !payload.svg) return;
+  const box = document.getElementById('prop-sticker');
+  const svgWrap = document.getElementById('prop-sticker-svg');
+  const labelEl = document.getElementById('prop-sticker-label');
+  if (!box || !svgWrap || !labelEl) return;
+
+  if (_propTimer) { clearTimeout(_propTimer); _propTimer = null; }
+  svgWrap.replaceChildren();
+  try {
+    let rawSvg = String(payload.svg);
+    if (!/\bxmlns\s*=/i.test(rawSvg)) {
+      rawSvg = rawSvg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml');
+    const root = doc && doc.documentElement;
+    if (!root || String(root.nodeName).toLowerCase() !== 'svg') return;
+    if (!sanitizeSvgElement(root)) return;
+    svgWrap.appendChild(document.importNode(root, true));
+  } catch (_e) {
+    return;
+  }
+  labelEl.textContent = String(payload.item_name || '').slice(0, 12);
+
+  box.classList.remove('draw-anim');
+  if (payload.animate_draw !== false) {
+    svgWrap.querySelectorAll('path,circle,rect,ellipse,line').forEach((el) => {
+      try {
+        const len = typeof el.getTotalLength === 'function' ? Math.ceil(el.getTotalLength()) : 220;
+        el.style.setProperty('--dash-len', String(Math.max(40, len)));
+      } catch (_e) {}
+    });
+    void box.offsetWidth;
+    box.classList.add('draw-anim');
+  }
+  box.classList.add('show');
+
+  if (payload.pet_effect === 'eat_bounce') {
+    springs.dropY.v = -85;
+    kickEars(1.1);
+    spawnParticles(canvasW * 0.5, canvasH * 0.42, false);
+  } else if (payload.pet_effect === 'gentle_bob') {
+    kickEars(0.55);
+  }
+
+  const dur = Math.max(5000, Number(payload.duration_ms || 90000));
+  _propTimer = setTimeout(() => window.hideProp(), dur);
+};
+
 /* ---------- 自控眨眼与主动画循环 ---------- */
 setInterval(() => {
   const p = EMO_PRESETS[state.displayEmo] || EMO_PRESETS.calm;
@@ -1330,7 +1553,14 @@ function tick() {
     && state.emoSetAt > 0 && (now - state.emoSetAt) > 12 && now >= state.patUntil
   );
 
-  if (state.patrol && !state.dragging && !state.sleeping) {
+  if (IS_ROOM_EMBED) {
+    if (roomWalking && !state.sleeping) {
+      state.walkPhase += dt * 8.0;
+    } else {
+      state.walkPhase = 0;
+    }
+    state.posX = 0;
+  } else if (state.patrol && !state.dragging && !state.sleeping) {
     state.posX += state.facing * 26 * dt;
     if (state.posX > 34) { state.posX = 34; state.facing = -1; kickEars(0.5); }
     else if (state.posX < -34) { state.posX = -34; state.facing = 1; kickEars(0.5); }
@@ -1375,6 +1605,46 @@ function tick() {
 
   renderFrame(now, lipActive, relaxedEyes);
   requestAnimationFrame(tick);
+}
+
+/* ---------- 结构化宿主指令分发（Wave 5 #13：零 executeJavaScript） ---------- */
+const _ALLOWED_HOST_CMDS = new Set([
+  'setEmotion', 'setTalking', 'resetLip', 'pushLipChunk', 'setSleeping',
+  'triggerPeekGlance', 'onPetMsg', 'clearUnreadFold', 'showProp', 'hideProp',
+]);
+if (!IS_ROOM_EMBED && window.__host && window.__host.onHostCmd) {
+  window.__host.onHostCmd((msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const cmd = String(msg.cmd || '');
+    if (!_ALLOWED_HOST_CMDS.has(cmd)) return;
+    const fn = window[cmd];
+    if (typeof fn === 'function') {
+      try {
+        fn.apply(window, Array.isArray(msg.args) ? msg.args : []);
+      } catch (_e) {}
+    }
+  });
+}
+
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+if (IS_ROOM_EMBED) {
+  window.addEventListener('message', (ev) => {
+    const d = ev && ev.data;
+    if (!d || d.type !== 'roomPose') return;
+    if (typeof d.sleeping === 'boolean') state.sleeping = d.sleeping;
+    if (typeof d.walking === 'boolean') roomWalking = d.walking;
+    if (d.facing === 1 || d.facing === -1) state.facing = d.facing;
+    if (typeof d.emotion === 'string' && d.emotion) {
+      state.emotion = d.emotion;
+      state.displayEmo = d.emotion;
+    }
+    if (d.hop) {
+      springs.dropY.v = -65;
+      kickEars(0.7);
+    }
+  });
 }
 
 window.__ready = true;

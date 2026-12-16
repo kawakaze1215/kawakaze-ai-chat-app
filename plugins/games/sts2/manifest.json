@@ -1,0 +1,46 @@
+{
+  "id": "sts2",
+  "name": "杀戮尖塔 2",
+  "version": "1.2.0",
+  "description": "通过极简省流控制器（STS2AIAgent 本地 HTTP 接口）零截图直读战局，支持军师参谋、全自动爬塔与双开副窗联机队友。",
+  "entry": "adapter.py",
+  "modes": [
+    { "id": "assist", "label": "军师参谋" },
+    { "id": "auto", "label": "全自动爬塔" },
+    { "id": "coop", "label": "联机队友" }
+  ],
+  "default_config": {
+    "mode": "assist",
+    "instance": "human",
+    "step_delay_sec": 0.5,
+    "url": "",
+    "node_bin": "node"
+  },
+  "config_fields": [
+    {
+      "key": "instance",
+      "label": "控制窗口",
+      "type": "select",
+      "options": [
+        { "value": "human", "label": "主窗口(单人/托管)" },
+        { "value": "companion", "label": "双开副窗口(AI队友)" }
+      ]
+    },
+    {
+      "key": "step_delay_sec",
+      "label": "步间(秒)",
+      "type": "number",
+      "min": 0.2,
+      "max": 3.0,
+      "step": 0.1,
+      "width": "54px"
+    },
+    {
+      "key": "url",
+      "label": "自定义地址",
+      "type": "text",
+      "placeholder": "留空自动发现端口"
+    }
+  ],
+  "chat_placeholder": "问江风爬塔思路：如「这回合怎么打」「选哪张牌」「查一下 打击」…"
+}

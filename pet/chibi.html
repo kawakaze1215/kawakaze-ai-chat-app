@@ -28,6 +28,46 @@
     animation: popFloat 0.9s ease-out forwards;
   }
 
+  /* 手账风虚拟空间道具贴纸气泡：贴在左下留白区，与头顶黑泡错开，不抢交互 */
+  #prop-sticker {
+    position: absolute; bottom: 13%; left: 5%;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 8px 5px;
+    background: rgba(255, 252, 245, 0.94);
+    border: 1.5px dashed rgba(154, 118, 86, 0.55);
+    border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(55, 38, 24, 0.22), 0 0 0 2px rgba(255, 255, 255, 0.65);
+    pointer-events: none; opacity: 0;
+    transform: translateY(8px) scale(0.86) rotate(-2deg);
+    transition: opacity 0.28s ease, transform 0.34s cubic-bezier(0.22, 1.35, 0.36, 1);
+    z-index: 24;
+  }
+  #prop-sticker.show {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotate(-2deg);
+  }
+  #prop-sticker-svg {
+    width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;
+  }
+  #prop-sticker-svg svg { width: 100%; height: 100%; display: block; }
+  #prop-sticker-label {
+    max-width: 78px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 10px; font-weight: 600; color: #5a4332; letter-spacing: 0.02em;
+  }
+  @keyframes propStrokeDraw {
+    from { stroke-dashoffset: var(--dash-len, 220); }
+    to   { stroke-dashoffset: 0; }
+  }
+  #prop-sticker.draw-anim svg path,
+  #prop-sticker.draw-anim svg circle,
+  #prop-sticker.draw-anim svg rect,
+  #prop-sticker.draw-anim svg ellipse,
+  #prop-sticker.draw-anim svg line {
+    stroke-dasharray: var(--dash-len, 220);
+    stroke-dashoffset: var(--dash-len, 220);
+    animation: propStrokeDraw 0.75s ease-out forwards;
+  }
+
   /* 黑色对话泡：贴在头顶透明留白区并向上生长，绝不挡狐耳与脸 */
   #bubble {
     position: absolute; bottom: 67%; left: 5%; right: 5%;
@@ -158,6 +198,11 @@
   <canvas id="pet-canvas" aria-label="江风 Q版桌宠"></canvas>
   <div id="particles"></div>
 
+  <div id="prop-sticker" aria-hidden="true">
+    <div id="prop-sticker-svg"></div>
+    <div id="prop-sticker-label"></div>
+  </div>
+
   <div id="bubble">
     <div id="bubble-tag">👀 刚瞄了眼你的屏幕</div>
     <div id="bubble-body"></div>
@@ -174,6 +219,7 @@
     <button class="ctx-item" id="ctx-hide-bubble" type="button">隐藏气泡</button>
   </div>
 
+  <script>document.addEventListener('dragover',function(e){e.preventDefault();});document.addEventListener('drop',function(e){e.preventDefault();});</script>
   <script src="chibi.js"></script>
 </body>
 </html>

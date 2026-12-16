@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>江风的小屋</title>
+<style>
+:root {
+  --bg: #efe7db;
+  --bar: #e6dac8;
+  --ink: #3c2f25;
+  --sub: #7a6653;
+  --accent: #6ea2c0;
+  --line: rgba(90, 67, 50, 0.16);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  background: var(--bg); color: var(--ink);
+  user-select: none;
+}
+.room-app {
+  display: flex; flex-direction: column; width: 100%; height: 100%;
+  border: 1px solid rgba(90, 67, 50, 0.24);
+  background: #f5eee3;
+}
+
+/* 顶栏 */
+.topbar {
+  -webkit-app-region: drag;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; gap: 8px;
+  background: linear-gradient(180deg, #eee3d3 0%, var(--bar) 100%);
+  border-bottom: 1px solid var(--line);
+}
+.top-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.room-title { font-size: 14px; font-weight: 700; letter-spacing: 0.4px; }
+.action-pill {
+  font-size: 11.5px; color: #4a3a2d;
+  background: rgba(255, 252, 246, 0.78);
+  border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px 10px;
+  max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.top-right {
+  -webkit-app-region: no-drag;
+  display: flex; align-items: center; gap: 5px;
+}
+.tbtn {
+  border: 1px solid var(--line);
+  background: rgba(255, 252, 246, 0.8);
+  color: var(--ink); border-radius: 8px;
+  padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  transition: background 0.15s;
+}
+.tbtn:hover { background: #fffdf9; }
+.tbtn.on { background: var(--accent); color: #fff; border-color: transparent; }
+.wbtn {
+  width: 26px; height: 26px; border: none; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: 14px;
+  cursor: pointer; display: grid; place-items: center;
+}
+.wbtn:hover { background: rgba(90, 67, 50, 0.12); }
+.wbtn.close:hover { background: #d96b6b; color: #fff; }
+
+/* 状态信息条 */
+.vitals-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 12px; gap: 8px;
+  background: rgba(255, 250, 242, 0.75);
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px; color: var(--sub);
+}
+.vitals-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vital-tag b { color: var(--ink); font-weight: 600; }
+
+/* 5 区房间切换胶囊条 + 跟随她开关 */
+.room-nav-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 12px; gap: 8px;
+  background: rgba(246, 238, 226, 0.88);
+  border-bottom: 1px solid var(--line);
+}
+.room-pills {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.room-pill {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 11px; border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 252, 246, 0.85);
+  color: var(--ink); font-size: 11.5px; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.room-pill:hover:not(:disabled) { background: #fffdf9; border-color: rgba(90, 67, 50, 0.34); }
+.room-pill.active {
+  background: var(--accent); color: #fff; border-color: transparent; font-weight: 600;
+}
+.room-pill:disabled {
+  opacity: 0.44; cursor: not-allowed; background: rgba(235, 226, 213, 0.7);
+}
+.her-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #52b788;
+  box-shadow: 0 0 0 2px rgba(82, 183, 136, 0.28);
+  flex-shrink: 0;
+}
+.room-pill.active .her-dot {
+  background: #ffe699;
+  box-shadow: 0 0 0 2px rgba(255, 230, 153, 0.36);
+}
+.follow-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 252, 246, 0.85);
+  color: var(--sub); font-size: 11px; cursor: pointer;
+  flex-shrink: 0;
+}
+.follow-btn.on {
+  background: #6ea2c0; color: #fff; border-color: transparent; font-weight: 600;
+}
+
+/* 舞台柔和切房过渡 */
+.stage.room-fade { opacity: 0.68; }
+.stage { transition: opacity 0.18s ease; }
+
+/* 空房间小提示角标（她在别的房间时） */
+#room-status-hint {
+  position: absolute; left: 14px; bottom: 14px; z-index: 61;
+  display: none; align-items: center; gap: 5px;
+  padding: 5px 11px; border-radius: 999px;
+  background: rgba(255, 252, 246, 0.90);
+  border: 1.5px solid rgba(90, 67, 50, 0.22);
+  box-shadow: 0 4px 12px rgba(60, 47, 37, 0.12);
+  font-size: 11.5px; color: #5a4332;
+}
+#room-status-hint.show { display: inline-flex; }
+
+/* 舞台容器（保持 800x560 等比缩放） */
+.stage-shell {
+  flex: 1; position: relative; overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: #efe7db;
+}
+.stage {
+  position: relative; width: 800px; height: 560px;
+  transform-origin: center center;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 8px 26px rgba(60, 47, 37, 0.12);
+}
+#room-base-layer {
+  position: absolute; inset: 0; z-index: 1;
+}
+#room-base-layer svg { width: 100%; height: 100%; display: block; }
+#room-base-layer #courtyard-mailbox,
+#room-base-layer #courtyard-pond,
+#room-base-layer [id^="courtyard-flowerbed-"],
+#room-base-layer [id^="courtyard-plot-"] {
+  cursor: pointer;
+  transition: filter 0.16s ease;
+}
+#room-base-layer #courtyard-mailbox:hover,
+#room-base-layer #courtyard-pond:hover,
+#room-base-layer [id^="courtyard-flowerbed-"]:hover,
+#room-base-layer [id^="courtyard-plot-"]:hover {
+  filter: drop-shadow(0 0 5px rgba(255, 240, 175, 0.85));
+}
+@keyframes pondFishSwim {
+  0%, 100% { transform: translate(0px, 0px); }
+  50% { transform: translate(6px, -2px); }
+}
+.pond-fish {
+  animation: pondFishSwim var(--swim-dur, 4.2s) ease-in-out infinite;
+  animation-delay: var(--swim-delay, 0s);
+}
+.room-pill .mail-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: #e25747; margin-left: 3px;
+}
+
+/* 5 时段 × 4 天气 × 四季动态氛围叠加层（不重画底图） */
+#atmosphere-layer {
+  position: absolute; inset: 0; z-index: 50;
+  pointer-events: none;
+  transition: background 1s ease;
+}
+#atmosphere-layer.tod-dawn { background: rgba(255, 210, 165, 0.10); }
+#atmosphere-layer.tod-noon { background: rgba(255, 255, 255, 0.0); }
+#atmosphere-layer.tod-afternoon { background: rgba(255, 232, 196, 0.08); }
+#atmosphere-layer.tod-dusk { background: rgba(242, 146, 98, 0.16); }
+#atmosphere-layer.tod-night { background: rgba(24, 38, 66, 0.34); }
+#atmosphere-layer.wx-rain { background: rgba(98, 134, 166, 0.18); }
+
+#night-lamp-glow {
+  position: absolute; left: 454px; top: 222px; width: 220px; height: 220px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 224, 138, 0.52) 0%, rgba(255, 206, 110, 0.18) 45%, rgba(255, 206, 110, 0) 72%);
+  pointer-events: none; z-index: 51;
+  opacity: 0; transition: opacity 0.8s ease;
+}
+#night-lamp-glow.on { opacity: 1; }
+#lightning-flash {
+  position: absolute; inset: 0; z-index: 52;
+  background: rgba(235, 246, 255, 0.34);
+  pointer-events: none; opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+#lightning-flash.on { opacity: 1; }
+#winter-snow-sill {
+  position: absolute; inset: 0; z-index: 6;
+  pointer-events: none; display: none;
+}
+#winter-snow-sill.show { display: block; }
+
+#window-fx-layer {
+  position: absolute; left: 158px; top: 118px; width: 136px; height: 156px;
+  pointer-events: none; z-index: 5; overflow: hidden;
+  clip-path: polygon(2% 28%, 97% 0%, 97% 66%, 2% 97%);
+}
+@keyframes fxFall {
+  0% { transform: translate(12px, -18px) rotate(0deg); opacity: 0; }
+  15% { opacity: 0.9; }
+  85% { opacity: 0.85; }
+  100% { transform: translate(-22px, 150px) rotate(120deg); opacity: 0; }
+}
+.fx-particle {
+  position: absolute; top: 0;
+  animation: fxFall var(--dur, 4s) linear infinite;
+  animation-delay: var(--delay, 0s);
+}
+
+/* 家具图层（统一 (100, 180) 接地锚点） */
+#furniture-layer {
+  position: absolute; inset: 0; z-index: 10;
+  pointer-events: none;
+}
+
+/* 外部地图交互热点图层（悬停高亮 + 单击弹出真实互动气泡） */
+#outdoor-hotspot-layer {
+  position: absolute; inset: 0; z-index: 25;
+  pointer-events: none;
+  display: none;
+}
+#outdoor-hotspot-layer.show { display: block; }
+.outdoor-hotspot {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  border: 1.5px dashed transparent;
+  background: rgba(255, 250, 236, 0.0);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  display: flex; align-items: flex-start; justify-content: center;
+}
+.outdoor-hotspot:hover,
+.outdoor-hotspot.active {
+  background: rgba(255, 248, 224, 0.22);
+  border-color: rgba(138, 104, 74, 0.55);
+  box-shadow: 0 0 12px rgba(255, 236, 175, 0.65);
+}
+.outdoor-hotspot-tag {
+  margin-top: -12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.92);
+  border: 1px solid rgba(90, 67, 50, 0.35);
+  color: #5a4332;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(90, 67, 50, 0.14);
+}
+.outdoor-hotspot:hover .outdoor-hotspot-tag,
+.outdoor-hotspot.active .outdoor-hotspot-tag {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 全景连体俯视大地图视图（拆屋顶 2.5D 连续大宅院，无分割卡片） */
+#overview-layer {
+  position: absolute; inset: 0; z-index: 40;
+  display: none;
+  overflow: hidden;
+  background: linear-gradient(180deg, #c9e6f6 0%, #dbeff8 18%, #ece7db 56%, #ece7db 100%);
+}
+#overview-layer.show { display: block; }
+#pano-canvas {
+  position: absolute; left: 0; top: 0;
+  width: 1200px; height: 760px;
+  transform-origin: top left;
+}
+#pano-canvas > svg { width: 100%; height: 100%; display: block; }
+#pano-canvas .pano-room-zone {
+  cursor: pointer;
+  transition: filter 0.16s ease;
+}
+#pano-canvas .pano-room-zone:hover {
+  filter: brightness(1.03);
+}
+#pano-canvas .pano-click-item,
+#pano-canvas #courtyard-mailbox,
+#pano-canvas #courtyard-pond,
+#pano-canvas [id^="courtyard-flowerbed-"],
+#pano-canvas [id^="courtyard-plot-"] {
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+#pano-canvas .pano-click-item:hover,
+#pano-canvas #courtyard-mailbox:hover,
+#pano-canvas #courtyard-pond:hover,
+#pano-canvas [id^="courtyard-flowerbed-"]:hover,
+#pano-canvas [id^="courtyard-plot-"]:hover {
+  filter: drop-shadow(0 0 6px rgba(255, 238, 165, 0.92));
+}
+#pano-extra-furn {
+  position: absolute; inset: 0; z-index: 12; pointer-events: none;
+}
+#pano-tip-pill {
+  position: absolute; left: 12px; bottom: 12px; z-index: 48;
+  padding: 4px 10px; border-radius: 999px;
+  background: rgba(255, 252, 246, 0.86);
+  border: 1px solid rgba(90, 67, 50, 0.22);
+  font-size: 11px; color: #5a4332;
+  pointer-events: none;
+}
+.furn-node {
+  position: absolute;
+  width: 200px; height: 200px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: filter 0.18s ease;
+}
+.furn-node:hover {
+  filter: drop-shadow(0 0 6px rgba(110, 162, 192, 0.65));
+}
+.furn-node svg { width: 100%; height: 100%; display: block; }
+
+/* 门口与厨房灶台隐形热点 */
+#door-hotspot {
+  position: absolute; left: 594px; top: 174px; width: 84px; height: 158px;
+  z-index: 16; cursor: pointer;
+}
+#door-hotspot:hover {
+  background: rgba(255, 240, 200, 0.14);
+  border-radius: 6px;
+}
+#stove-hotspot {
+  position: absolute; left: 400px; top: 186px; width: 112px; height: 96px;
+  z-index: 16; cursor: pointer; display: none;
+}
+#stove-hotspot:hover {
+  background: rgba(255, 224, 150, 0.16);
+  border-radius: 10px;
+}
+#vanity-hotspot {
+  position: absolute; left: 138px; top: 186px; width: 174px; height: 158px;
+  z-index: 16; cursor: pointer; display: none;
+}
+#vanity-hotspot:hover {
+  background: rgba(190, 228, 240, 0.16);
+  border-radius: 10px;
+}
+#tub-hotspot {
+  position: absolute; left: 382px; top: 158px; width: 186px; height: 162px;
+  z-index: 16; cursor: pointer; display: none;
+}
+#tub-hotspot:hover {
+  background: rgba(190, 228, 240, 0.16);
+  border-radius: 10px;
+}
+
+/* 缩小版现有 Q 版江风角色图层 */
+#chibi-actor {
+  position: absolute;
+  width: 116px; height: 156px;
+  transform: translate(-50%, -90%);
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 34;
+  transition: opacity 0.4s ease;
+}
+#chibi-actor.hidden-out { opacity: 0; }
+@keyframes chibiWalkHop {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+#chibi-inner {
+  width: 100%; height: 100%;
+  position: relative;
+}
+#chibi-inner.walking {
+  animation: chibiWalkHop 0.44s ease-in-out infinite;
+}
+#chibi-frame {
+  width: 280px; height: 380px;
+  border: none; background: transparent;
+  transform: scale(0.415);
+  transform-origin: top left;
+  pointer-events: none;
+}
+/* 角色脚底柔和落地影 */
+.chibi-shadow {
+  position: absolute; left: 50%; bottom: 10px;
+  width: 44px; height: 12px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: rgba(74, 54, 38, 0.24);
+  filter: blur(1px);
+}
+
+/* 头顶轻量 SVG 状态小气泡 */
+#status-mini-bubble {
+  position: absolute; left: 50%; top: 8px;
+  transform: translateX(-50%);
+  display: none; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 999px;
+  background: rgba(255, 252, 246, 0.94);
+  border: 1.5px solid rgba(90, 67, 50, 0.35);
+  box-shadow: 0 3px 10px rgba(60, 47, 37, 0.16);
+  font-size: 11px; font-weight: 600; color: #5a4332;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#status-mini-bubble.show { display: inline-flex; }
+@keyframes miniFloat {
+  0%, 100% { transform: translate(-50%, 0px); }
+  50% { transform: translate(-50%, -3px); }
+}
+#status-mini-bubble.show { animation: miniFloat 2.4s ease-in-out infinite; }
+
+/* 外出提示牌 */
+#outing-sign {
+  position: absolute; left: 556px; top: 224px; z-index: 60;
+  display: none; flex-direction: column; align-items: center;
+  padding: 8px 12px; border-radius: 10px;
+  background: #fdf6e8; border: 2px solid #8a6443;
+  box-shadow: 0 6px 18px rgba(60, 47, 37, 0.2);
+  font-size: 12px; color: #4d3929; max-width: 180px; text-align: center;
+}
+#outing-sign.show { display: flex; }
+
+/* 家具点击叙事气泡 */
+#hotspot-bubble {
+  position: absolute; z-index: 70;
+  display: none; max-width: 240px;
+  padding: 9px 12px; border-radius: 12px;
+  background: rgba(255, 252, 246, 0.96);
+  border: 1.5px solid rgba(90, 67, 50, 0.32);
+  box-shadow: 0 8px 22px rgba(60, 47, 37, 0.18);
+  font-size: 12px; line-height: 1.5; color: #3c2f25;
+}
+#hotspot-bubble.show { display: block; }
+#hotspot-title { font-weight: 700; margin-bottom: 3px; color: #5a4332; }
+#hotspot-body { font-size: 11.5px; color: #5e4b3c; word-break: break-word; }
+
+/* 右侧储藏室抽屉 */
+#storage-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 248px;
+  background: rgba(252, 247, 239, 0.97);
+  border-left: 1px solid var(--line);
+  box-shadow: -6px 0 20px rgba(60, 47, 37, 0.14);
+  z-index: 80;
+  transform: translateX(100%);
+  transition: transform 0.22s ease;
+  display: flex; flex-direction: column;
+}
+#storage-drawer.open { transform: translateX(0); }
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 12px; border-bottom: 1px solid var(--line);
+  font-size: 13px; font-weight: 700;
+}
+.drawer-tabs {
+  display: flex; gap: 6px; padding: 8px 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.dtab {
+  flex: 1; padding: 4px 8px; border-radius: 7px;
+  border: 1px solid var(--line); background: #f6efe4;
+  color: var(--sub); font-size: 11.5px; cursor: pointer; text-align: center;
+}
+.dtab.on { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+#outdoor-badge {
+  position: absolute; right: 14px; bottom: 14px; z-index: 62;
+  display: none; align-items: center; gap: 6px;
+  padding: 5px 11px; border-radius: 999px;
+  background: rgba(255, 252, 246, 0.92);
+  border: 1.5px solid rgba(90, 67, 50, 0.28);
+  box-shadow: 0 4px 12px rgba(60, 47, 37, 0.16);
+  font-size: 11.5px; font-weight: 600; color: #4d3929;
+}
+#outdoor-badge.show { display: inline-flex; }
+.drawer-list {
+  flex: 1; overflow-y: auto; padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.store-card {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px; border-radius: 10px;
+  background: #fffdf9; border: 1px solid var(--line);
+}
+.store-thumb {
+  width: 44px; height: 44px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: #f6efe4; border-radius: 8px; padding: 3px;
+}
+.store-thumb svg { width: 100%; height: 100%; }
+.store-info { flex: 1; min-width: 0; }
+.store-name { font-size: 12px; font-weight: 600; }
+.store-sub { font-size: 10.5px; color: var(--sub); margin-top: 2px; }
+.store-btns { display: flex; gap: 4px; margin-top: 5px; }
+.sbtn {
+  font-size: 10.5px; padding: 2px 7px; border-radius: 6px;
+  border: 1px solid var(--line); background: #f6efe4; color: var(--ink);
+  cursor: pointer;
+}
+.sbtn:hover { background: #eadbc6; }
+.sbtn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+</style>
+</head>
+<body>
+<div class="room-app">
+  <div class="topbar">
+    <div class="top-left">
+      <span class="room-title">江风的小屋</span>
+      <span class="action-pill" id="actionPill">加载中…</span>
+    </div>
+    <div class="top-right">
+      <button class="tbtn" id="stepBtn" title="手动推进一次空间活动（预览小人移动）">走动一下</button>
+      <button class="tbtn" id="storageBtn" title="打开/收起家具储藏室">储藏室</button>
+      <button class="wbtn" id="minBtn" title="最小化">─</button>
+      <button class="wbtn close" id="closeBtn" title="关闭小屋视图（后台继续运行）">✕</button>
+    </div>
+  </div>
+  <div class="vitals-bar">
+    <div class="vitals-group">
+      <span class="vital-tag">精力 <b id="vEnergy">--</b></span>
+      <span class="vital-tag">饱腹 <b id="vHunger">--</b></span>
+      <span class="vital-tag">清洁 <b id="vClean">--</b></span>
+      <span class="vital-tag">零花钱 <b id="vWallet">--</b></span>
+    </div>
+    <span id="vWeather">晴</span>
+  </div>
+  <div class="room-nav-bar">
+    <div class="room-pills" id="roomPills"></div>
+    <button class="follow-btn on" id="followBtn" title="开启后画面会自动跟随江风切换房间与户外">跟随她：开</button>
+  </div>
+  <div class="stage-shell" id="stageShell">
+    <div class="stage" id="stage">
+      <div id="room-base-layer"></div>
+      <div id="window-fx-layer"></div>
+      <svg id="winter-snow-sill" viewBox="0 0 800 560" width="800" height="560" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="furniture-layer"></div>
+      <div id="door-hotspot" title="点击查看最近外出记录"></div>
+      <div id="stove-hotspot" title="点击查看厨房灶台与茶水角记录"></div>
+      <div id="vanity-hotspot" title="点击查看洗漱台记录"></div>
+      <div id="tub-hotspot" title="点击查看泡澡与淋浴记录"></div>
+      <div id="outdoor-hotspot-layer"></div>
+      <div id="overview-layer"></div>
+      <div id="chibi-actor">
+        <div id="status-mini-bubble"></div>
+        <div id="chibi-inner">
+          <div class="chibi-shadow"></div>
+          <iframe id="chibi-frame" src="/chibi.html?embed=room" scrolling="no" allowtransparency="true"></iframe>
+        </div>
+      </div>
+      <div id="outing-sign"></div>
+      <div id="outdoor-badge"></div>
+      <div id="room-status-hint"></div>
+      <div id="atmosphere-layer"></div>
+      <div id="night-lamp-glow"></div>
+      <div id="lightning-flash"></div>
+      <div id="hotspot-bubble">
+        <div id="hotspot-title"></div>
+        <div id="hotspot-body"></div>
+      </div>
+    </div>
+    <div id="storage-drawer">
+      <div class="drawer-head">
+        <span>储藏室与地图</span>
+        <button class="wbtn" id="closeDrawerBtn">✕</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="dtab on" id="tabFurniture">家具</button>
+        <button class="dtab" id="tabScenes">已开地图</button>
+      </div>
+      <div class="drawer-list" id="storageList"></div>
+    </div>
+  </div>
+</div>
+<script>document.addEventListener('dragover',function(e){e.preventDefault();});document.addEventListener('drop',function(e){e.preventDefault();});</script>
+<script src="/state_store.js"></script>
+<script src="/room.js"></script>
+</body>
+</html>

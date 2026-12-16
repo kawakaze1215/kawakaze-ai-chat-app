@@ -10,7 +10,9 @@ const emoPill = $('emoPill');
 const stateNote = $('stateNote');
 const modeLabel = $('modeLabel');
 const petBtn = $('petBtn');
+const roomBtn = $('roomBtn');
 const stageBtn = $('stageBtn');
+const modelSwitchBtn = $('modelSwitchBtn');
 const stagePane = $('stagePane');
 const stageFrameWrap = $('stageFrameWrap');
 const stageFrame = $('stageFrame');
@@ -36,13 +38,17 @@ const lightboxImg = $('lightboxImg');
 
 let busy = false;
 let memData = null;
+let evolveData = null;
+let evolveBusy = false;
+let evolveLoading = false;
 let curTab = 'profiles';
 let pendingImage = null;   // { dataUrl, name }
 let hasKey = false;
 let visionOn = false;
 let visionMode = 'direct';
 
-/* ---- 输入连发防抖合并（Input Debounce & Merge） ---- */
+/* ---- 输入连发防抖合并（打字感知动态防抖：无续打 550ms 快发，续打延长至 debounceMs） ---- */
+const SHORT_DEBOUNCE_MS = 550;
 let debounceMs = 2200;
 let pendingUserMsgs = [];
 let debounceTimer = null;
@@ -60,6 +66,7 @@ let curBubble = null;
 let curBubbleLen = 0;
 let turnBubbleCount = 0;
 let turnFinishing = false;
+let pendingHerImage = '';
 let nextBubbleAt = 0;
 let thinkEl = null;
 let thinkUntil = 0;
@@ -122,6 +129,12 @@ function appendBubble(role, text, ts) {
     img.src = imgSrc;
     img.alt = '图片';
     img.addEventListener('click', () => openLightbox(imgSrc));
+    img.addEventListener('error', () => {
+      const miss = document.createElement('div');
+      miss.className = 'chat-caption';
+      miss.textContent = '（图片未找到）';
+      img.replaceWith(miss);
+    });
     b.appendChild(img);
     const caption = raw.slice(m[0].length).trim();
     if (caption) {
@@ -143,6 +156,36 @@ function appendBubble(role, text, ts) {
   chatEl.appendChild(row);
   scrollBottom();
   return b;
+}
+
+function appendHerImageBubble(filename, ts) {
+  if (!filename) return;
+  const imgSrc = '/local-image/' + encodeURIComponent(filename);
+  const row = document.createElement('div');
+  row.className = 'msg-row assistant';
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  const img = document.createElement('img');
+  img.className = 'chat-img';
+  img.src = imgSrc;
+  img.alt = '江风发来的图片';
+  img.addEventListener('click', () => openLightbox(imgSrc));
+  img.addEventListener('error', () => {
+    const miss = document.createElement('div');
+    miss.className = 'chat-caption';
+    miss.textContent = '（图片未找到）';
+    img.replaceWith(miss);
+  });
+  b.appendChild(img);
+  row.appendChild(b);
+  if (ts) {
+    const mEl = document.createElement('div');
+    mEl.className = 'meta';
+    mEl.textContent = ts;
+    row.appendChild(mEl);
+  }
+  chatEl.appendChild(row);
+  scrollBottom();
 }
 
 function appendSysline(text) {
@@ -268,6 +311,11 @@ function streamTick() {
           scrollBottom();
         }
       }
+      if (pendingHerImage) {
+        const imgFile = pendingHerImage;
+        pendingHerImage = '';
+        appendHerImageBubble(imgFile, nowHM());
+      }
       turnBubbleCount = 0;
       turnFinishing = false;
       setBusy(false);
@@ -332,7 +380,7 @@ function setBusy(on) {
       }
       updateDebounceBar();
     } else if (!debounceTimer) {
-      resetDebounceTimer();
+      resetDebounceTimer(Boolean(inp && inp.value && inp.value.trim()));
     }
   }
 }
@@ -370,9 +418,90 @@ let stageOn = (() => {
   try { return localStorage.getItem('kawakaze_stage_on') !== '0'; }
   catch (_e) { return true; }
 })();
+const STAGE_MODEL_KEY = 'kawakaze_stage_model';
+const STAGE_MODELS = {
+  cubism: {
+    src: 'index.html?embedded=1',
+    label: '模型：原版',
+    title: '当前：原版 Cubism 4 模型（点击切换为自制模型）',
+    probe: 'model/kawakaze.model3.json',
+  },
+  inp: {
+    src: 'stage_inp.html?embedded=1',
+    label: '模型：自制',
+    title: '当前：自制 46 层模型（点击切换为原版模型）',
+    probe: 'model_inp/kawakaze_r4.inp',
+  },
+};
+let stageModelMode = (() => {
+  try { return localStorage.getItem(STAGE_MODEL_KEY) === 'inp' ? 'inp' : 'cubism'; }
+  catch (_e) { return 'cubism'; }
+})();
 let stageReady = false;
+let stageLoadTimer = null;
+let stageFallbackUsed = false;
 let stageStreamedLip = false;
 const latestStageState = { emotion: 'calm', talking: false, sleeping: false };
+
+function updateModelSwitchButton() {
+  if (!modelSwitchBtn) return;
+  const cfg = STAGE_MODELS[stageModelMode] || STAGE_MODELS.cubism;
+  modelSwitchBtn.textContent = cfg.label;
+  modelSwitchBtn.title = cfg.title;
+  modelSwitchBtn.classList.toggle('on', stageModelMode === 'inp');
+}
+
+function fallbackStageModel(failedMode, reason) {
+  if (stageFallbackUsed) {
+    showToast('立绘模型加载失败：' + (reason || '请检查模型文件'));
+    return;
+  }
+  stageFallbackUsed = true;
+  const alt = failedMode === 'inp' ? 'cubism' : 'inp';
+  const failedName = failedMode === 'inp' ? '自制模型' : '原版模型';
+  const altName = alt === 'inp' ? '自制模型' : '原版模型';
+  showToast(failedName + '不可用（' + (reason || '加载失败') + '），已切回' + altName);
+  setStageModel(alt, { expandIfClosed: false, persist: true, resetFallback: false });
+}
+
+async function setStageModel(mode, opts = {}) {
+  const nextMode = (mode === 'inp') ? 'inp' : 'cubism';
+  if (opts.resetFallback !== false) stageFallbackUsed = false;
+  stageModelMode = nextMode;
+  if (opts.persist !== false) {
+    try { localStorage.setItem(STAGE_MODEL_KEY, nextMode); } catch (_e) {}
+  }
+  updateModelSwitchButton();
+  if (opts.expandIfClosed && !stageOn) {
+    applyStageVisibility(true, true);
+  }
+  stageReady = false;
+  if (stageLoadTimer) {
+    clearTimeout(stageLoadTimer);
+    stageLoadTimer = null;
+  }
+  const cfg = STAGE_MODELS[nextMode];
+  try {
+    const probeRes = await fetch(cfg.probe, { method: 'HEAD', cache: 'no-store' });
+    if (!probeRes.ok) {
+      if (stageModelMode === nextMode) fallbackStageModel(nextMode, '模型文件缺失');
+      return;
+    }
+  } catch (_e) {
+    if (stageModelMode === nextMode) fallbackStageModel(nextMode, '模型资源不可达');
+    return;
+  }
+  if (stageModelMode !== nextMode) return;
+  if (stageFrame) {
+    stageFrame.src = cfg.src;
+  }
+  stageLoadTimer = setTimeout(() => {
+    stageLoadTimer = null;
+    if (!stageReady && stageModelMode === nextMode) {
+      fallbackStageModel(nextMode, '加载超时');
+    }
+  }, 10000);
+}
 
 function postToStage(msg) {
   if (!stageFrame || !stageFrame.contentWindow) return;
@@ -416,12 +545,27 @@ function applyStageVisibility(on, resizeWin) {
 
 window.addEventListener('message', (ev) => {
   if (ev.origin !== location.origin) return;
-  if (ev.data && ev.data.type === 'stage_ready') {
+  if (!ev.data || typeof ev.data !== 'object') return;
+  if (ev.data.type === 'stage_ready') {
+    if (stageLoadTimer) {
+      clearTimeout(stageLoadTimer);
+      stageLoadTimer = null;
+    }
     stageReady = true;
+    stageFallbackUsed = false;
     syncStageState(latestStageState);
     postToStage({ type: 'pause', paused: !stageOn || document.hidden });
+    setTimeout(() => postToStage({ type: 'relayout' }), 80);
+  } else if (ev.data.type === 'stage_error') {
+    if (stageLoadTimer) {
+      clearTimeout(stageLoadTimer);
+      stageLoadTimer = null;
+    }
+    fallbackStageModel(stageModelMode, ev.data.reason || '初始化失败');
   }
 });
+
+setStageModel(stageModelMode, { expandIfClosed: false, persist: false });
 
 document.addEventListener('visibilitychange', () => {
   postToStage({ type: 'pause', paused: !stageOn || document.hidden });
@@ -783,8 +927,32 @@ applyStageVisibility(stageOn, false);
 let peekNoticeShown = false;
 function handleDaemonEvent(ev) {
   const { event, data } = ev;
+  if (window.KawakazeStore) window.KawakazeStore.applyDaemonEvent(ev);
+  if (event === 'embed_backfill' && data) {
+    renderBackfillProgress(data);
+    if (!data.running && $('keyMask') && $('keyMask').classList.contains('open')) {
+      refreshProvidersStatus();
+    }
+    return;
+  }
+  if (event === 'game_state' && data) {
+    const anyRun = (typeof data.any_running === 'boolean')
+      ? data.any_running
+      : !!(data.state && data.state.running);
+    updateGameButton(anyRun);
+    return;
+  }
   if (event === 'hello') {
     stageStreamedLip = false;
+    // 核心自动重启重连后若不再 busy，清理可能中断的半截流式状态；历史气泡由 applyInit 的 inited 门控幂等保护
+    if (data && !data.busy) {
+      pendingText = '';
+      clearThinking();
+      if (curBubble) finishHerBubble(true);
+      pendingHerImage = '';
+      turnBubbleCount = 0;
+      turnFinishing = false;
+    }
     applyInit(data);
     syncStageState(data);
   } else if (event === 'peek_notice') {
@@ -820,6 +988,13 @@ function handleDaemonEvent(ev) {
     }
     peekNoticeShown = false;
     turnFinishing = true;
+    if (data && data.image_file) {
+      if (!pendingText && !curBubble && thinkUntil <= 0) {
+        appendHerImageBubble(data.image_file, nowHM());
+      } else {
+        pendingHerImage = data.image_file;
+      }
+    }
     updateHeaderState(data);
     syncStageState({ live2d_emotion: data && data.live2d_emotion, talking: false });
   } else if (event === 'proactive') {
@@ -831,14 +1006,19 @@ function handleDaemonEvent(ev) {
       appendSysline('（她刚才悄悄瞄了一眼你的屏幕' + appNote + '）');
     }
     peekNoticeShown = false;
-    if (!curBubble) startHerBubble();
-    pendingText += data.content || '';
-    turnFinishing = true;
+    if (data && data.image_file) {
+      appendHerImageBubble(data.image_file, '');
+    }
+    // 独立创建新气泡，绝不覆盖/破坏正在流式输出的 curBubble 与 pendingText
+    const proText = String((data && data.content) || '').trim();
+    if (proText) {
+      appendBubble('assistant', proText, nowHM());
+    }
     updateHeaderState(data);
     syncStageState({ live2d_emotion: data && data.live2d_emotion, talking: false });
-    if (data && data.content && stageOn && stageReady) {
+    if (proText && stageOn && stageReady && !stageStreamedLip) {
       postToStage({ type: 'lip_reset' });
-      postToStage({ type: 'lip_chunk', text: data.content });
+      postToStage({ type: 'lip_chunk', text: proText });
     }
   } else if (event === 'sysline') {
     if (data.kind === 'err') {
@@ -846,6 +1026,7 @@ function handleDaemonEvent(ev) {
       pendingText = '';
       clearThinking();
       if (curBubble) finishHerBubble(true);
+      pendingHerImage = '';
       turnBubbleCount = 0;
       turnFinishing = false;
       setBusy(false);
@@ -913,6 +1094,7 @@ function openKeyModal() {
   if (clearChk) clearChk.checked = false;
   if (cancelBtn) cancelBtn.style.display = hasKey ? '' : 'none';
   $('keyMask').classList.add('open');
+  refreshProvidersStatus();
   if (!hasKey && keyInp) keyInp.focus();
   else if (vInp && !visionOn) vInp.focus();
   else if (keyInp) keyInp.focus();
@@ -928,6 +1110,7 @@ function applyInit(d) {
   updateHeaderState(d);
   if (d.weather) setWeatherData(d.weather);
   mobileLink.style.display = d.mobile_url ? 'inline' : 'none';
+  if ($('maintBtn')) $('maintBtn').style.display = d.dev_mode ? '' : 'none';
   setBusy(!!d.busy);
   if (!inited) {
     inited = true;
@@ -940,8 +1123,16 @@ function applyInit(d) {
 }
 
 /* ---- 发送、连发防抖合并与输入框自适应 ---- */
+function normalizeEchoText(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .slice(0, 4000);
+}
+
 function consumeLocalEcho(content) {
-  const idx = localEchoQueue.indexOf(content);
+  const key = normalizeEchoText(content);
+  const idx = localEchoQueue.indexOf(key);
   if (idx !== -1) {
     localEchoQueue.splice(idx, 1);
     return true;
@@ -950,7 +1141,8 @@ function consumeLocalEcho(content) {
 }
 
 function removeLocalEcho(content) {
-  const idx = localEchoQueue.lastIndexOf(content);
+  const key = normalizeEchoText(content);
+  const idx = localEchoQueue.lastIndexOf(key);
   if (idx !== -1) localEchoQueue.splice(idx, 1);
 }
 
@@ -981,7 +1173,7 @@ function clearPendingDebounce() {
   updateDebounceBar();
 }
 
-function resetDebounceTimer() {
+function resetDebounceTimer(extended = false) {
   if (debounceTimer) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
@@ -991,10 +1183,12 @@ function resetDebounceTimer() {
     return;
   }
   updateDebounceBar();
+  const maxWait = Math.max(0, debounceMs);
+  const waitMs = extended ? maxWait : Math.min(maxWait, SHORT_DEBOUNCE_MS);
   debounceTimer = setTimeout(() => {
     debounceTimer = null;
     flushPendingUserMsgs();
-  }, Math.max(0, debounceMs));
+  }, waitMs);
 }
 
 /* ---- 看图附件：Ctrl+V 贴截图 / 拖图 / 选图 + 前端压缩 ---- */
@@ -1011,10 +1205,13 @@ function setPendingImage(dataUrl, name) {
   if (imgPreviewName) imgPreviewName.textContent = pendingImage.name;
   if (imgPreviewBar) imgPreviewBar.classList.add('show');
   if (!visionOn) {
-    showToast('提示：请先在 config.toml [vision] 填火山 api_key 才能让江风看图');
+    showToast('提示：请先点底部「API 设置」填火山方舟 API Key 才能让江风看图');
   }
   inp.focus();
 }
+
+const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024;
+const MAX_IMAGE_DATAURL_CHARS = 21 * 1024 * 1024;
 
 function compressImageFile(file) {
   return new Promise((resolve, reject) => {
@@ -1022,8 +1219,15 @@ function compressImageFile(file) {
     reader.onerror = () => reject(new Error('读取图片失败'));
     reader.onload = () => {
       const rawUrl = String(reader.result || '');
+      const fallbackOrReject = () => {
+        if ((file && file.size > MAX_RAW_IMAGE_BYTES) || rawUrl.length > MAX_IMAGE_DATAURL_CHARS) {
+          reject(new Error('图片超过 15MB 上限，无法发送'));
+          return;
+        }
+        resolve(rawUrl);
+      };
       const img = new Image();
-      img.onerror = () => resolve(rawUrl);
+      img.onerror = fallbackOrReject;
       img.onload = () => {
         try {
           const maxSide = 1280;
@@ -1041,9 +1245,14 @@ function compressImageFile(file) {
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, w, h);
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(cv.toDataURL('image/jpeg', 0.86));
+          const outUrl = cv.toDataURL('image/jpeg', 0.86);
+          if (outUrl.length > MAX_IMAGE_DATAURL_CHARS) {
+            reject(new Error('压缩后图片仍超过 15MB 上限，无法发送'));
+            return;
+          }
+          resolve(outUrl);
         } catch (_e) {
-          resolve(rawUrl);
+          fallbackOrReject();
         }
       };
       img.src = rawUrl;
@@ -1060,9 +1269,13 @@ async function attachImageFile(file) {
   }
   try {
     const dataUrl = await compressImageFile(file);
+    if (!dataUrl || !dataUrl.startsWith('data:image/') || dataUrl.length > MAX_IMAGE_DATAURL_CHARS) {
+      showToast('图片超过 15MB 上限，无法发送');
+      return;
+    }
     setPendingImage(dataUrl, file.name || '剪贴板截图.jpg');
-  } catch (_e) {
-    showToast('图片读取失败');
+  } catch (err) {
+    showToast((err && err.message) || '图片读取失败');
   }
 }
 
@@ -1094,6 +1307,7 @@ window.addEventListener('paste', (e) => {
 });
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => {
+  e.preventDefault();
   if (!visionOn) return;
   if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
     dragDepth += 1;
@@ -1101,23 +1315,20 @@ window.addEventListener('dragenter', (e) => {
   }
 });
 window.addEventListener('dragover', (e) => {
-  if (!visionOn) return;
-  if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
-    e.preventDefault();
-  }
+  e.preventDefault();
 });
 window.addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0 && dropOverlay) dropOverlay.classList.remove('show');
 });
 window.addEventListener('drop', (e) => {
+  e.preventDefault();
   dragDepth = 0;
   if (dropOverlay) dropOverlay.classList.remove('show');
   const files = e.dataTransfer && e.dataTransfer.files;
   if (files && files.length) {
     for (let i = 0; i < files.length; i++) {
       if (files[i].type && files[i].type.startsWith('image/')) {
-        e.preventDefault();
         attachImageFile(files[i]);
         break;
       }
@@ -1129,12 +1340,12 @@ if (lightbox) {
 }
 
 async function sendToDaemon(text, isOptimistic, imageDataUrl) {
-  const normalized = (text || '').trim().slice(0, 4000);
+  const normalized = normalizeEchoText(text);
   if (!normalized && !imageDataUrl) return false;
   if (isOptimistic && !imageDataUrl) localEchoQueue.push(normalized);
   setBusy(true);
   try {
-    const payload = imageDataUrl ? { text: normalized, image: imageDataUrl } : text;
+    const payload = imageDataUrl ? { text: normalized, image: imageDataUrl } : normalized;
     const res = await window.kawakaze.send(payload);
     if (!res || !res.ok) {
       if (isOptimistic && !imageDataUrl) removeLocalEcho(normalized);
@@ -1167,7 +1378,11 @@ async function flushPendingUserMsgs() {
   pendingUserMsgs = [];
   updateDebounceBar();
   if (!merged) return;
-  await sendToDaemon(merged, true);
+  const ok = await sendToDaemon(merged, true);
+  if (!ok) {
+    inp.value = inp.value ? (merged + '\n' + inp.value) : merged;
+    fitInput();
+  }
 }
 
 function fitInput() {
@@ -1179,16 +1394,29 @@ function fitInput() {
 inp.addEventListener('input', () => {
   fitInput();
   if (pendingUserMsgs.length > 0 && !busy) {
-    resetDebounceTimer();
+    resetDebounceTimer(true);
   }
 });
 inp.addEventListener('compositionupdate', () => {
   if (pendingUserMsgs.length > 0 && !busy) {
-    resetDebounceTimer();
+    resetDebounceTimer(true);
   }
 });
 inp.addEventListener('keydown', (e) => {
-  if (e.isComposing) return;
+  const isTypingKey = (
+    e.isComposing
+    || e.keyCode === 229
+    || (
+      !e.ctrlKey && !e.altKey && !e.metaKey
+      && e.key !== 'Enter' && e.key !== 'Escape' && e.key !== 'Tab'
+      && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt'
+      && e.key !== 'Meta' && e.key !== 'CapsLock'
+    )
+  );
+  if (isTypingKey && pendingUserMsgs.length > 0 && !busy) {
+    resetDebounceTimer(true);
+  }
+  if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     doSend({ immediate: e.ctrlKey });
@@ -1222,7 +1450,7 @@ async function doSend(opts) {
     if (!ok) {
       // 发送失败恢复图片预览与输入，防截图丢失
       setPendingImage(imgToSend.dataUrl, imgToSend.name);
-      if (text) { inp.value = text; fitInput(); }
+      if (combined) { inp.value = combined; fitInput(); }
     }
     return;
   }
@@ -1243,15 +1471,19 @@ async function doSend(opts) {
       pendingUserMsgs.push(text);
       await flushPendingUserMsgs();
     } else {
-      await sendToDaemon(text, false);
+      const ok = await sendToDaemon(text, false);
+      if (!ok) {
+        inp.value = inp.value ? (text + '\n' + inp.value) : text;
+        fitInput();
+      }
     }
     return;
   }
 
-  // 防抖合并：乐观渲染单条气泡，保持输入框可用，重置倒计时
+  // 打字感知动态防抖：先入 550ms 短窗口，未续打直发，检测到输入自动延长至 debounceMs
   appendBubble('user', text, nowHM());
   pendingUserMsgs.push(text);
-  resetDebounceTimer();
+  resetDebounceTimer(false);
 }
 
 /* ---- 记忆库抽屉 ---- */
@@ -1479,13 +1711,442 @@ function renderDiaryTab(body) {
   }
 }
 
+async function fetchEvolveData(silent) {
+  if (!window.kawakaze || !window.kawakaze.getEvolve) return;
+  evolveLoading = true;
+  if (!silent && curTab === 'evolve') renderMemory();
+  try {
+    const res = await window.kawakaze.getEvolve();
+    if (res && res.ok) {
+      evolveData = res;
+    } else if (!evolveData) {
+      evolveData = res || { ok: false };
+    }
+  } catch (_e) {
+    if (!evolveData) evolveData = { ok: false, error: '连接核心异常' };
+  } finally {
+    evolveLoading = false;
+    if (curTab === 'evolve') renderMemory();
+  }
+}
+
+async function handleRunEvolve() {
+  if (evolveBusy || !window.kawakaze || !window.kawakaze.runEvolve) return;
+  evolveBusy = true;
+  renderMemory();
+  try {
+    const res = await window.kawakaze.runEvolve({ bootstrap: false, force: true });
+    if (res && res.payload && res.payload.ok) {
+      evolveData = res.payload;
+    } else if (window.kawakaze.getEvolve) {
+      try {
+        const fresh = await window.kawakaze.getEvolve();
+        if (fresh && fresh.ok) evolveData = fresh;
+      } catch (_e) {}
+    }
+    if (res && res.ok) {
+      const r = res.result || {};
+      if (r.changed) {
+        const n = Number(r.ops_applied) || 0;
+        showToast(n > 0 ? ('关系札记已更新（变动 ' + n + ' 处）') : '关系札记已更新');
+      } else {
+        showToast('复盘完成，暂时没有新变动');
+      }
+    } else {
+      showToast((res && res.error) ? String(res.error) : '复盘失败，请稍后再试');
+    }
+  } catch (_e) {
+    showToast('复盘失败：连接核心异常');
+  } finally {
+    evolveBusy = false;
+    renderMemory();
+  }
+}
+
+async function handleRollbackEvolve() {
+  if (evolveBusy || !window.kawakaze || !window.kawakaze.rollbackEvolve) return;
+  evolveBusy = true;
+  renderMemory();
+  try {
+    const res = await window.kawakaze.rollbackEvolve();
+    if (res && res.payload && res.payload.ok) {
+      evolveData = res.payload;
+    } else if (window.kawakaze.getEvolve) {
+      try {
+        const fresh = await window.kawakaze.getEvolve();
+        if (fresh && fresh.ok) evolveData = fresh;
+      } catch (_e) {}
+    }
+    if (res && res.ok) {
+      showToast('已回滚到上一版关系札记');
+    } else {
+      showToast((res && res.error) ? String(res.error) : '没有可回滚的历史版本');
+    }
+  } catch (_e) {
+    showToast('回滚失败：连接核心异常');
+  } finally {
+    evolveBusy = false;
+    renderMemory();
+  }
+}
+
+async function handleDropEvolveItem(section, itemId) {
+  if (evolveBusy || !section || !itemId || !window.kawakaze || !window.kawakaze.dropEvolveItem) return;
+  evolveBusy = true;
+  renderMemory();
+  try {
+    const res = await window.kawakaze.dropEvolveItem(section, itemId);
+    if (res && res.payload && res.payload.ok) {
+      evolveData = res.payload;
+    } else if (window.kawakaze.getEvolve) {
+      try {
+        const fresh = await window.kawakaze.getEvolve();
+        if (fresh && fresh.ok) evolveData = fresh;
+      } catch (_e) {}
+    }
+    if (res && res.ok) {
+      showToast(res.changed === false ? '这条记录已经不在了' : '已删去这条关系札记');
+    } else {
+      showToast((res && res.error) ? String(res.error) : '删除失败，请稍后再试');
+    }
+  } catch (_e) {
+    showToast('删除失败：连接核心异常');
+  } finally {
+    evolveBusy = false;
+    renderMemory();
+  }
+}
+
+function renderEvolveListSection(body, title, sectionKey, items) {
+  const sec = document.createElement('div');
+  sec.className = 'evolve-section';
+
+  const head = document.createElement('div');
+  head.className = 'evolve-sec-head';
+  const titleEl = document.createElement('span');
+  titleEl.className = 'evolve-sec-title';
+  titleEl.textContent = title;
+  head.appendChild(titleEl);
+  const cntEl = document.createElement('span');
+  cntEl.className = 'evolve-sec-count';
+  cntEl.textContent = String(items.length) + ' 条';
+  head.appendChild(cntEl);
+  sec.appendChild(head);
+
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'evolve-sec-empty';
+    empty.textContent = '（暂无）';
+    sec.appendChild(empty);
+    body.appendChild(sec);
+    return;
+  }
+
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const textVal = String(it.text || it.content || '').trim();
+    if (!textVal) continue;
+    const itemId = String(it.id || '').trim();
+
+    const row = document.createElement('div');
+    row.className = 'evolve-item';
+
+    const main = document.createElement('div');
+    main.className = 'evolve-item-main';
+    const txtEl = document.createElement('div');
+    txtEl.className = 'evolve-item-text';
+    txtEl.textContent = textVal;
+    main.appendChild(txtEl);
+
+    const subParts = [];
+    const sinceStr = String(it.since || '').trim();
+    const whyStr = String(it.why || '').trim();
+    if (sinceStr) subParts.push(sinceStr.slice(0, 16));
+    if (whyStr) subParts.push(whyStr);
+    if (subParts.length) {
+      const subEl = document.createElement('div');
+      subEl.className = 'evolve-item-sub';
+      subEl.textContent = subParts.join(' · ');
+      main.appendChild(subEl);
+    }
+    row.appendChild(main);
+
+    if (itemId) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'evolve-del-btn';
+      delBtn.title = '删除这一条';
+      delBtn.disabled = evolveBusy;
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => handleDropEvolveItem(sectionKey, itemId));
+      row.appendChild(delBtn);
+    }
+
+    sec.appendChild(row);
+  }
+
+  body.appendChild(sec);
+}
+
+function renderEvolveTab(body) {
+  if (!evolveData) {
+    const loading = document.createElement('div');
+    loading.className = 'card evolve-empty';
+    loading.textContent = evolveLoading ? '加载关系札记中…' : '正在读取关系札记…';
+    body.appendChild(loading);
+    if (!evolveLoading) fetchEvolveData(false);
+    return;
+  }
+  if (evolveData.ok === false) {
+    const errCard = document.createElement('div');
+    errCard.className = 'card evolve-empty';
+    errCard.textContent = '读取关系札记失败：' + String(evolveData.error || '未知错误');
+    body.appendChild(errCard);
+    return;
+  }
+
+  const data = (evolveData.data && typeof evolveData.data === 'object') ? evolveData.data : {};
+  const imp = (evolveData.impression && typeof evolveData.impression === 'object') ? evolveData.impression : {};
+  const impLabel = String(imp.label || (memData && memData.impression && memData.impression.label) || '').trim();
+  const trendText = String(imp.trend_text || '').trim();
+  const updatedRaw = String(data.updated_at || data.last_reflect_at || '').trim();
+  const updatedStr = updatedRaw ? updatedRaw.slice(0, 16) : '';
+
+  // 顶部信息栏 + 操作按钮（严禁数值进度条）
+  const bar = document.createElement('div');
+  bar.className = 'evolve-bar';
+
+  const meta = document.createElement('div');
+  meta.className = 'evolve-meta';
+
+  const metaTop = document.createElement('div');
+  metaTop.className = 'evolve-meta-top';
+  const lbl = document.createElement('span');
+  lbl.className = 'evolve-imp-label';
+  lbl.textContent = impLabel ? ('关系底色：' + impLabel) : '关系札记';
+  metaTop.appendChild(lbl);
+  if (trendText) {
+    const pill = document.createElement('span');
+    pill.className = 'evolve-trend-pill';
+    pill.textContent = trendText;
+    metaTop.appendChild(pill);
+  }
+  meta.appendChild(metaTop);
+
+  const upd = document.createElement('div');
+  upd.className = 'evolve-updated';
+  const updParts = [];
+  if (updatedStr) updParts.push('更新于 ' + updatedStr);
+  if (evolveData.enabled === false) updParts.push('自动复盘已关闭');
+  upd.textContent = updParts.length ? updParts.join(' · ') : '随相处点滴慢慢沉淀';
+  meta.appendChild(upd);
+  bar.appendChild(meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'evolve-actions';
+
+  const rbBtn = document.createElement('button');
+  rbBtn.type = 'button';
+  rbBtn.className = 'evolve-btn';
+  rbBtn.disabled = evolveBusy;
+  rbBtn.textContent = '回滚上一版';
+  rbBtn.addEventListener('click', handleRollbackEvolve);
+  actions.appendChild(rbBtn);
+
+  const runBtn = document.createElement('button');
+  runBtn.type = 'button';
+  runBtn.className = 'evolve-btn primary';
+  runBtn.disabled = evolveBusy;
+  runBtn.textContent = evolveBusy ? '复盘中…' : '立刻复盘';
+  runBtn.addEventListener('click', handleRunEvolve);
+  actions.appendChild(runBtn);
+
+  bar.appendChild(actions);
+  body.appendChild(bar);
+
+  const rel = (data.relationship && typeof data.relationship === 'object') ? data.relationship : {};
+  const stance = String(rel.stance || '').trim();
+  const rawNicks = Array.isArray(rel.nicknames) ? rel.nicknames : [];
+  const nicknames = rawNicks.map((n) => {
+    if (typeof n === 'string') return { key: n.trim(), label: n.trim() };
+    if (n && typeof n === 'object') {
+      const text = String(n.text || n.name || n.label || n.id || '').trim();
+      const key = String(n.id || text).trim();
+      return { key, label: text };
+    }
+    return { key: '', label: '' };
+  }).filter((n) => n.label);
+
+  const rubbedOff = Array.isArray(data.rubbed_off) ? data.rubbed_off : [];
+  const softExceptions = Array.isArray(data.soft_exceptions) ? data.soft_exceptions : [];
+  const tacitRules = Array.isArray(data.tacit_rules) ? data.tacit_rules : [];
+
+  const hasContent = !!(stance || nicknames.length || rubbedOff.length || softExceptions.length || tacitRules.length);
+  if (!evolveData.exists && !hasContent) {
+    const empty = document.createElement('div');
+    empty.className = 'card evolve-empty';
+    empty.textContent = '还没有沉淀出关系札记，可点上方「立刻复盘」或等后台自动整理。';
+    body.appendChild(empty);
+    return;
+  }
+
+  // 1. 关系定调与称呼
+  const relSec = document.createElement('div');
+  relSec.className = 'evolve-section';
+  const relHead = document.createElement('div');
+  relHead.className = 'evolve-sec-head';
+  const relTitle = document.createElement('span');
+  relTitle.className = 'evolve-sec-title';
+  relTitle.textContent = '关系定调与称呼';
+  relHead.appendChild(relTitle);
+  if (nicknames.length) {
+    const nickCnt = document.createElement('span');
+    nickCnt.className = 'evolve-sec-count';
+    nickCnt.textContent = String(nicknames.length) + ' 个称呼';
+    relHead.appendChild(nickCnt);
+  }
+  relSec.appendChild(relHead);
+
+  if (stance) {
+    const stEl = document.createElement('div');
+    stEl.className = 'evolve-stance';
+    stEl.textContent = stance;
+    relSec.appendChild(stEl);
+  }
+  if (nicknames.length) {
+    const nWrap = document.createElement('div');
+    nWrap.className = 'evolve-nicks';
+    for (const nk of nicknames) {
+      const chip = document.createElement('span');
+      chip.className = 'evolve-nick-chip';
+      const txt = document.createElement('span');
+      txt.textContent = nk.label;
+      chip.appendChild(txt);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'evolve-del-btn';
+      del.title = '移除这个称呼';
+      del.disabled = evolveBusy;
+      del.textContent = '×';
+      del.addEventListener('click', () => handleDropEvolveItem('nicknames', nk.key));
+      chip.appendChild(del);
+      nWrap.appendChild(chip);
+    }
+    relSec.appendChild(nWrap);
+  }
+  if (!stance && !nicknames.length) {
+    const emptyRel = document.createElement('div');
+    emptyRel.className = 'evolve-sec-empty';
+    emptyRel.textContent = '（暂未落笔）';
+    relSec.appendChild(emptyRel);
+  }
+  body.appendChild(relSec);
+
+  // 2. 被他带偏的小习惯
+  renderEvolveListSection(body, '被他带偏的小习惯', 'rubbed_off', rubbedOff);
+  // 3. 只对他破的例
+  renderEvolveListSection(body, '只对他破的例', 'soft_exceptions', softExceptions);
+  // 4. 相处默契与分寸
+  renderEvolveListSection(body, '相处默契与分寸', 'tacit_rules', tacitRules);
+}
+
+let memShowRetired = false;
+let memConfirmCtx = null;
+
+function openMemConfirm(opts) {
+  memConfirmCtx = opts || null;
+  const mask = $('memConfirmMask');
+  if (!mask || !memConfirmCtx) return;
+  $('memConfirmTitle').textContent = opts.title || '确认操作';
+  $('memConfirmDesc').textContent = opts.desc || '请填写原因（将写入审计留痕，永不删除原始对话）。';
+  const editWrap = $('memConfirmEditWrap');
+  const feelWrap = $('memConfirmFeelWrap');
+  if (opts.mode === 'edit') {
+    editWrap.style.display = 'block';
+    $('memConfirmVal').value = opts.initialValue || '';
+    if (opts.kind === 'episodic') {
+      feelWrap.style.display = 'block';
+      $('memConfirmFeel').value = opts.initialFeeling || '';
+    } else {
+      feelWrap.style.display = 'none';
+    }
+  } else {
+    editWrap.style.display = 'none';
+  }
+  $('memConfirmReason').value = '';
+  $('memConfirmErr').style.display = 'none';
+  $('memConfirmErr').textContent = '';
+  mask.classList.add('open');
+  if (opts.mode === 'edit') $('memConfirmVal').focus();
+  else $('memConfirmReason').focus();
+}
+
+async function reloadMemoryData() {
+  if (!window.kawakaze || !window.kawakaze.getMemory) return;
+  const mRes = await window.kawakaze.getMemory({ includeRetired: memShowRetired }).catch(() => null);
+  if (mRes) memData = mRes;
+  renderMemory();
+}
+
+async function toggleMemoryRevisionsBox(card, kind, keyOrId) {
+  const existing = card.querySelector('.mem-rev-box');
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const box = document.createElement('div');
+  box.className = 'mem-rev-box';
+  box.textContent = '加载原话出处与修改历史中…';
+  card.appendChild(box);
+  if (!window.kawakaze || !window.kawakaze.getMemoryRevisions) {
+    box.textContent = '暂不支持查询历史';
+    return;
+  }
+  const req = kind === 'episodic' ? { kind: 'episodic', id: keyOrId } : { kind: 'profile', key: keyOrId };
+  const res = await window.kawakaze.getMemoryRevisions(req).catch(() => null);
+  if (!res || !res.ok) {
+    box.textContent = '读取失败';
+    return;
+  }
+  const parts = [];
+  if (res.sources && res.sources.length) {
+    const srcLines = res.sources.map((s) => {
+      const who = s.role === 'user' ? '他' : (s.role === 'assistant' ? '她' : s.role);
+      return `· [${esc(s.ts || '')}] ${esc(who)}：${esc(s.content || '')}`;
+    }).join('<br>');
+    parts.push(`<strong>原始对话出处：</strong><br>${srcLines}`);
+  } else if (kind === 'episodic') {
+    parts.push('<strong>原始对话出处：</strong>（无关联原话 ID）');
+  }
+  if (res.revisions && res.revisions.length) {
+    const revLines = res.revisions.map((rv) => {
+      const oldS = rv.old_value ? `「${esc(rv.old_value)}」` : '（空）';
+      const newS = rv.new_value ? `「${esc(rv.new_value)}」` : '（已退役）';
+      const qS = rv.source_quote ? ` · 依据/原因：${esc(rv.source_quote)}` : '';
+      return `· [${esc(rv.changed_at)}] ${esc(rv.op)}：${oldS} → ${newS}${qS}`;
+    }).join('<br>');
+    parts.push(`<strong>修改/留痕历史：</strong><br>${revLines}`);
+  } else {
+    parts.push('<strong>修改/留痕历史：</strong>（暂无修改记录）');
+  }
+  box.innerHTML = parts.join('<div style="margin-top:6px;"></div>');
+}
+
 function renderMemory() {
   const body = $('memBody');
   body.innerHTML = '';
+  const impLabel = (memData && memData.impression && memData.impression.label)
+    || (evolveData && evolveData.impression && evolveData.impression.label)
+    || '';
+  $('memTitle').textContent = '记忆库' + (impLabel ? (' · 底色：' + impLabel) : '');
+  const tb = $('memToolbar');
+  if (tb) tb.style.display = (curTab === 'profiles' || curTab === 'episodic') ? 'flex' : 'none';
+
+  if (curTab === 'evolve') {
+    renderEvolveTab(body);
+    return;
+  }
   if (!memData) return;
-  const imp = memData.impression && memData.impression.label
-    ? ' · 底色：' + memData.impression.label : '';
-  $('memTitle').textContent = '记忆库' + imp;
 
   if (curTab === 'diary') {
     renderDiaryTab(body);
@@ -1502,7 +2163,7 @@ function renderMemory() {
   }
 
   const list = memData[curTab] || [];
-  if (!list.length) {
+  if (!list.length && !(memShowRetired && (curTab === 'profiles' || curTab === 'episodic'))) {
     const empty = document.createElement('div');
     empty.className = 'card';
     empty.textContent = hasArc ? '（暂无独处记录）' : '（暂无记录）';
@@ -1514,29 +2175,404 @@ function renderMemory() {
     card.className = 'card';
     if (curTab === 'profiles') {
       card.innerHTML = '<strong>' + esc(item.key) + '</strong>：' + esc(item.value) +
-        '<div class="card-sub">置信度 ' + esc(item.confidence) + '</div>';
+        '<div class="card-sub">置信度 ' + esc(item.confidence) + (item.updated_at ? (' · 更新 ' + esc(item.updated_at)) : '') + '</div>';
+      const ops = document.createElement('div');
+      ops.className = 'mem-ops';
+      const bEdit = document.createElement('button');
+      bEdit.className = 'mem-btn';
+      bEdit.textContent = '编辑';
+      bEdit.addEventListener('click', () => openMemConfirm({
+        mode: 'edit', kind: 'profile', key: item.key,
+        initialValue: item.value, confidence: item.confidence,
+        title: '编辑画像：' + item.key,
+        desc: '修改画像前需填写修改原因，原值与原因会自动记入 profile_revisions。',
+      }));
+      const bDel = document.createElement('button');
+      bDel.className = 'mem-btn danger';
+      bDel.textContent = '软退役';
+      bDel.addEventListener('click', () => openMemConfirm({
+        mode: 'delete', kind: 'profile', key: item.key,
+        title: '软退役画像：' + item.key,
+        desc: '删除前会完整留痕到 profile_revisions，随时可在「查看已退役」一键恢复。',
+      }));
+      const bHist = document.createElement('button');
+      bHist.className = 'mem-btn';
+      bHist.textContent = '出处与历史';
+      bHist.addEventListener('click', () => toggleMemoryRevisionsBox(card, 'profile', item.key));
+      ops.append(bEdit, bDel, bHist);
+      card.appendChild(ops);
     } else if (curTab === 'episodic') {
       let sub = esc(item.ts) + ' · 重要度 ' + esc(item.importance);
+      if (item.pinned) sub = '<span class="tag-pin">📌 已钉选</span> · ' + sub;
       if (item.feeling) sub += ' · 她觉得：' + esc(item.feeling);
       if (item.confused) sub += ' · <span class="tag-warn">存有疑惑</span>';
       card.innerHTML = esc(item.content) + '<div class="card-sub">' + sub + '</div>';
+      const ops = document.createElement('div');
+      ops.className = 'mem-ops';
+      const bEdit = document.createElement('button');
+      bEdit.className = 'mem-btn';
+      bEdit.textContent = '编辑';
+      bEdit.addEventListener('click', () => openMemConfirm({
+        mode: 'edit', kind: 'episodic', id: item.id,
+        initialValue: item.content, initialFeeling: item.feeling || '',
+        title: '编辑情景记忆 #' + item.id,
+        desc: '编辑后会自动重算语境增强向量并留痕，永不修改原始对话。',
+      }));
+      const bPin = document.createElement('button');
+      bPin.className = 'mem-btn' + (item.pinned ? ' pinned' : '');
+      bPin.textContent = item.pinned ? '取消钉选' : '打钉子';
+      bPin.addEventListener('click', async () => {
+        const r = await window.kawakaze.pinMemory(item.id, !item.pinned).catch(() => null);
+        if (r && r.ok) {
+          showToast(r.pinned ? '已钉选（永不模糊衰减）' : '已取消钉选');
+          await reloadMemoryData();
+        }
+      });
+      const bDel = document.createElement('button');
+      bDel.className = 'mem-btn danger';
+      bDel.textContent = '软退役';
+      bDel.addEventListener('click', () => openMemConfirm({
+        mode: 'delete', kind: 'episodic', id: item.id,
+        title: '软退役情景记忆 #' + item.id,
+        desc: '退役后不再进入检索，但底稿与原始对话完整保留，随时可一键恢复。',
+      }));
+      const bHist = document.createElement('button');
+      bHist.className = 'mem-btn';
+      bHist.textContent = '原话与历史';
+      bHist.addEventListener('click', () => toggleMemoryRevisionsBox(card, 'episodic', item.id));
+      ops.append(bEdit, bPin, bDel, bHist);
+      card.appendChild(ops);
     } else if (curTab === 'solitary') {
       let sub = item.ts;
       if (item.mood) sub += ' · ' + item.mood;
       if (item.drift) sub += ' · 挂心：' + item.drift;
       card.innerHTML = esc(item.thought) + '<div class="card-sub">' + esc(sub) + '</div>';
     } else {
-      const notes = (item.notes || []).map((n) => '· ' + esc(n)).join('<br>');
+      const notes = (item.notes || []).map((n) => {
+        if (n && typeof n === 'object') {
+          const txt = String(n.text || n.content || '').trim();
+          if (!txt) return '';
+          const dt = n.ts ? String(n.ts).slice(5, 10) : '';
+          return '· ' + (dt ? esc(dt) + ' ' : '') + esc(txt);
+        }
+        const txt = String(n || '').trim();
+        return txt ? '· ' + esc(txt) : '';
+      }).filter(Boolean).join('<br>');
       card.innerHTML = '<strong>' + esc(item.topic) + '</strong>（' + esc(item.tier) + '）' +
         (item.stance ? '<div class="card-sub">' + esc(item.stance) + '</div>' : '') +
         (notes ? '<div class="card-sub" style="margin-top:4px">' + notes + '</div>' : '');
     }
     body.appendChild(card);
   }
+
+  // 查看已退役区块 + 一键恢复
+  if (memShowRetired && curTab === 'episodic') {
+    const retList = memData.retired_episodic || [];
+    const hdr = document.createElement('div');
+    hdr.className = 'card-sub';
+    hdr.style.cssText = 'margin:10px 2px 4px;font-weight:600;';
+    hdr.textContent = `已退役情景记忆（${retList.length} 条）`;
+    body.appendChild(hdr);
+    if (!retList.length) {
+      const emp = document.createElement('div');
+      emp.className = 'card';
+      emp.textContent = '（暂无已退役情景记忆）';
+      body.appendChild(emp);
+    }
+    for (const item of retList) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.opacity = '0.78';
+      card.innerHTML = esc(item.content) +
+        `<div class="card-sub">${esc(item.ts)} · 退役标记 ${esc(item.superseded_by)}</div>`;
+      const ops = document.createElement('div');
+      ops.className = 'mem-ops';
+      const bRes = document.createElement('button');
+      bRes.className = 'mem-btn';
+      bRes.textContent = '一键恢复';
+      bRes.addEventListener('click', async () => {
+        const r = await window.kawakaze.restoreMemory({ kind: 'episodic', id: item.id }).catch(() => null);
+        if (r && r.ok) {
+          showToast('已恢复情景记忆 #' + item.id);
+          await reloadMemoryData();
+        } else {
+          showToast('恢复失败：' + ((r && r.error) || '未知'));
+        }
+      });
+      ops.appendChild(bRes);
+      card.appendChild(ops);
+      body.appendChild(card);
+    }
+  } else if (memShowRetired && curTab === 'profiles') {
+    const delList = memData.deleted_profiles || [];
+    const hdr = document.createElement('div');
+    hdr.className = 'card-sub';
+    hdr.style.cssText = 'margin:10px 2px 4px;font-weight:600;';
+    hdr.textContent = `已退役画像（${delList.length} 条）`;
+    body.appendChild(hdr);
+    if (!delList.length) {
+      const emp = document.createElement('div');
+      emp.className = 'card';
+      emp.textContent = '（暂无已退役画像）';
+      body.appendChild(emp);
+    }
+    for (const item of delList) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.opacity = '0.78';
+      card.innerHTML = `<strong>${esc(item.key)}</strong>：${esc(item.old_value)}` +
+        `<div class="card-sub">退役于 ${esc(item.changed_at)} · ${esc(item.source_quote || '')}</div>`;
+      const ops = document.createElement('div');
+      ops.className = 'mem-ops';
+      const bRes = document.createElement('button');
+      bRes.className = 'mem-btn';
+      bRes.textContent = '一键恢复';
+      bRes.addEventListener('click', async () => {
+        const r = await window.kawakaze.restoreMemory({ kind: 'profile', key: item.key }).catch(() => null);
+        if (r && r.ok) {
+          showToast('已恢复画像：' + item.key);
+          await reloadMemoryData();
+        } else {
+          showToast('恢复失败：' + ((r && r.error) || '未知'));
+        }
+      });
+      ops.appendChild(bRes);
+      card.appendChild(ops);
+      body.appendChild(card);
+    }
+  }
+}
+
+if ($('memShowRetiredChk')) {
+  $('memShowRetiredChk').addEventListener('change', async (e) => {
+    memShowRetired = !!e.target.checked;
+    await reloadMemoryData();
+  });
+}
+if ($('memConfirmCancel')) {
+  $('memConfirmCancel').addEventListener('click', () => $('memConfirmMask').classList.remove('open'));
+}
+if ($('memConfirmMask')) {
+  $('memConfirmMask').addEventListener('click', (e) => {
+    if (e.target === $('memConfirmMask')) $('memConfirmMask').classList.remove('open');
+  });
+}
+if ($('memConfirmOk')) {
+  $('memConfirmOk').addEventListener('click', async () => {
+    if (!memConfirmCtx) return;
+    const reason = ($('memConfirmReason').value || '').trim();
+    const errEl = $('memConfirmErr');
+    if (!reason) {
+      errEl.textContent = '严格确认模式：必须填写修改/退役原因';
+      errEl.style.display = 'block';
+      $('memConfirmReason').focus();
+      return;
+    }
+    $('memConfirmOk').disabled = true;
+    try {
+      let res = null;
+      if (memConfirmCtx.mode === 'edit') {
+        const val = ($('memConfirmVal').value || '').trim();
+        if (!val) {
+          errEl.textContent = '新内容不能为空';
+          errEl.style.display = 'block';
+          return;
+        }
+        const payload = memConfirmCtx.kind === 'profile'
+          ? { kind: 'profile', key: memConfirmCtx.key, value: val, confidence: memConfirmCtx.confidence, reason }
+          : { kind: 'episodic', id: memConfirmCtx.id, content: val, feeling: $('memConfirmFeel').value, reason };
+        res = await window.kawakaze.updateMemory(payload);
+      } else {
+        const payload = memConfirmCtx.kind === 'profile'
+          ? { kind: 'profile', key: memConfirmCtx.key, reason }
+          : { kind: 'episodic', id: memConfirmCtx.id, reason };
+        res = await window.kawakaze.deleteMemory(payload);
+      }
+      if (res && res.ok) {
+        $('memConfirmMask').classList.remove('open');
+        showToast(memConfirmCtx.mode === 'edit' ? '已保存修改并留痕' : '已软退役并留痕');
+        await reloadMemoryData();
+      } else {
+        errEl.textContent = (res && res.error) || '操作失败';
+        errEl.style.display = 'block';
+      }
+    } finally {
+      $('memConfirmOk').disabled = false;
+    }
+  });
+}
+
+/* ---- Phase 4.2：本轮大脑透视镜（仅顶栏「检修」入口） ---- */
+let inspItems = [];
+let inspIdx = 0;
+
+function renderInspectorView() {
+  const box = $('inspContent');
+  if (!box) return;
+  if (!inspItems.length) {
+    box.innerHTML = '（暂无上下文快照记录；正常聊天后此处会记录最近 15 轮脱敏快照）';
+    return;
+  }
+  inspIdx = Math.max(0, Math.min(inspIdx, inspItems.length - 1));
+  const cur = inspItems[inspIdx];
+  const turnBar = `<div class="insp-turn-bar">
+    <button class="mem-btn" id="inspPrevBtn" ${inspIdx >= inspItems.length - 1 ? 'disabled' : ''}>← 上一轮</button>
+    <span style="font-size:12px;color:#33536a;font-weight:600;">第 ${inspIdx + 1}/${inspItems.length} 条 · ${esc(cur.ts || '')}</span>
+    <button class="mem-btn" id="inspNextBtn" ${inspIdx <= 0 ? 'disabled' : ''}>下一轮 →</button>
+    <span class="card-sub">提问：${esc((cur.user_text || '').slice(0, 40))}</span>
+  </div>`;
+
+  // 1. 命中记忆与清晰度档位
+  const mems = cur.memories || [];
+  const tierLabels = { high: '高清晰', mid: '中清晰', low: '模糊' };
+  const sec1 = `<div class="insp-sec"><h4>1. 本轮命中记忆与清晰度档位（${mems.length} 条）</h4>` + (
+    mems.length ? mems.map((m) => {
+      const tLbl = m.pinned ? '<span class="tag-pin">钉选·恒高</span>' : `<span class="tag-tier">${esc(tierLabels[m.tier] || m.tier || '高')}</span>`;
+      return `· #${esc(m.id || '-')} ${tLbl} [${esc((m.ts || '').slice(0, 10))}] ${esc(m.preview || '')}`;
+    }).join('<br>') : '（本轮未命中情景记忆）'
+  ) + '</div>';
+
+  // 2. 二次补查与捞出的原话片段
+  const lu = cur.lookup || {};
+  const luSteps = (lu.steps || []).map((s) => {
+    if (s.action === 'temporal') return `Step ${s.step}: 按时间查 ${esc(s.start_date)}~${esc(s.end_date)}（+${esc(s.added || 0)} 条）`;
+    if (s.action === 'expand') return `Step ${s.step}: 展开记忆 ${esc((s.ids || []).join(','))}（${esc(s.snippets || 0)} 段原话）`;
+    return `Step ${s.step}: ${esc(s.action || 'finish')}`;
+  }).join('<br>');
+  const luSnips = (lu.added_snippets || []).map((s) => `· ${esc(s)}`).join('<br>');
+  const sec2 = `<div class="insp-sec"><h4>2. 有界二次补查（Two-Read Controller）</h4>` +
+    (lu.triggered
+      ? `已触发（原因：${esc(lu.reason || 'clue')}）<br>${luSteps || '（首步结束）'}${luSnips ? '<br><div class="card-sub" style="margin-top:4px;">' + luSnips + '</div>' : ''}`
+      : '未触发（普通寒暄或初筛已充分）') + '</div>';
+
+  // 3. 真实空间位置、时间锚点与体感余温
+  const sec3 = `<div class="insp-sec"><h4>3. 注入的真实空间位置与现场锚点</h4>` +
+    `${esc(cur.space_summary || '（无空间状态注入）')}</div>`;
+
+  // 4. 上下文字数分布与被裁项
+  const bc = cur.block_chars || {};
+  const totalChars = Object.values(bc).reduce((a, b) => a + (Number(b) || 0), 0);
+  const bcLine = Object.entries(bc).map(([k, v]) => `${esc(k)}:${esc(v)}`).join(' · ') || '无';
+  const om = cur.omitted || {};
+  const omList = Object.entries(om).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${esc(k)}=${esc(v)}`).join('，');
+  const sec4 = `<div class="insp-sec"><h4>4. 上下文字数分布与预算裁剪账单（总计 ${totalChars} 字）</h4>` +
+    `<div class="card-sub">${bcLine}</div>` +
+    `<div class="card-sub" style="margin-top:4px;">被裁项：${omList || '无裁剪（全部保留）'}</div></div>`;
+
+  box.innerHTML = turnBar + sec1 + sec2 + sec3 + sec4;
+  const prevBtn = $('inspPrevBtn');
+  const nextBtn = $('inspNextBtn');
+  if (prevBtn) prevBtn.addEventListener('click', () => { inspIdx += 1; renderInspectorView(); });
+  if (nextBtn) nextBtn.addEventListener('click', () => { inspIdx -= 1; renderInspectorView(); });
+}
+
+async function refreshContextInspector() {
+  const box = $('inspContent');
+  if (!box || !window.kawakaze || !window.kawakaze.getLastContexts) return;
+  box.textContent = '读取脱敏快照中…';
+  try {
+    const res = await window.kawakaze.getLastContexts(15);
+    inspItems = (res && res.ok && Array.isArray(res.items)) ? res.items : [];
+    inspIdx = 0;
+    renderInspectorView();
+  } catch (_e) {
+    box.textContent = '读取快照异常';
+  }
+}
+
+/* ---- Phase 4.3：API 设置多通道连通性状态中心 + 一键补齐旧向量 ---- */
+function renderBackfillProgress(st) {
+  const el = $('embedBackfillStatus');
+  if (!el || !st) return;
+  if (st.running) {
+    el.style.display = 'block';
+    el.textContent = `后台向量升级中：${st.done || 0}/${st.total || '?'}（已更新 ${st.updated || 0}，跳过 ${st.skipped || 0}）`;
+  } else if (st.error) {
+    el.style.display = 'block';
+    el.textContent = `向量补齐出错：${st.error}`;
+  } else if (st.total > 0) {
+    el.style.display = 'block';
+    el.textContent = `向量补齐完成：已更新 ${st.updated || 0}/${st.total} 条（跳过 ${st.skipped || 0}）`;
+  }
+}
+
+async function refreshProvidersStatus() {
+  const grid = $('provStatusGrid');
+  if (!grid || !window.kawakaze || !window.kawakaze.getProvidersStatus) return;
+  const res = await window.kawakaze.getProvidersStatus().catch(() => null);
+  if (!res || !res.ok || !res.channels) {
+    grid.innerHTML = '<div class="prov-card">无法获取通道状态</div>';
+    return;
+  }
+  grid.innerHTML = '';
+  const order = ['chat', 'embed', 'vision', 'image_gen'];
+  for (const key of order) {
+    const ch = res.channels[key];
+    if (!ch) continue;
+    const card = document.createElement('div');
+    card.className = 'prov-card';
+    let extraSub = esc(ch.model || '未配置');
+    if (key === 'embed') {
+      extraSub += ` · 已向量化 ${esc(ch.embedded || 0)}/${esc(ch.total || 0)}`;
+      if (ch.backfill) renderBackfillProgress(ch.backfill);
+    } else if (ch.mode) {
+      extraSub += ` (${esc(ch.mode)})`;
+    }
+    card.innerHTML =
+      `<div class="prov-head"><span><span class="prov-dot ${ch.ok ? 'ok' : 'off'}"></span>${esc(ch.label || key)}</span>` +
+      `<span style="font-weight:400;color:${ch.ok ? '#267d4a' : '#a8651f'}">${ch.ok ? '已就绪' : '未启用'}</span></div>` +
+      `<div class="prov-sub">${extraSub}</div>`;
+    const acts = document.createElement('div');
+    acts.className = 'prov-actions';
+    const bTest = document.createElement('button');
+    bTest.className = 'mem-btn';
+    bTest.type = 'button';
+    bTest.textContent = '测试连通';
+    bTest.addEventListener('click', async () => {
+      bTest.disabled = true;
+      bTest.textContent = '测试中…';
+      try {
+        const tr = await window.kawakaze.testProvider(key);
+        const msg = tr && tr.ok
+          ? `${ch.label}：${tr.detail}（${tr.latency_ms}ms）`
+          : `${ch.label}失败：${(tr && tr.detail) || '未知'}`;
+        showToast(msg);
+      } finally {
+        bTest.disabled = false;
+        bTest.textContent = '测试连通';
+      }
+    });
+    acts.appendChild(bTest);
+    if (key === 'embed' && ch.ok) {
+      const bFill = document.createElement('button');
+      bFill.className = 'mem-btn';
+      bFill.type = 'button';
+      bFill.textContent = (ch.embedded < ch.total) ? '一键补齐缺失向量' : '升级旧向量';
+      bFill.addEventListener('click', async () => {
+        bFill.disabled = true;
+        try {
+          const forceUp = !(ch.embedded < ch.total);
+          const br = await window.kawakaze.backfillEmbeddings({ force_upgrade: forceUp });
+          if (br && br.ok) {
+            showToast(forceUp ? '已启动后台全量升级语境增强向量' : '已启动后台补齐缺失向量');
+            if (br.state) renderBackfillProgress(br.state);
+          } else {
+            showToast('启动失败：' + ((br && br.error) || '未知'));
+          }
+        } finally {
+          bFill.disabled = false;
+        }
+      });
+      acts.appendChild(bFill);
+    }
+    card.appendChild(acts);
+    grid.appendChild(card);
+  }
 }
 
 function esc(s) {
-  return String(s || '').replace(/&/g, '&amp;')
+  return (s === null || s === undefined ? '' : String(s))
+    .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -1544,19 +2580,148 @@ function esc(s) {
 $('memBtn').addEventListener('click', async () => {
   $('memMask').classList.add('open');
   $('memBody').innerHTML = '<div class="card">加载中…</div>';
-  memData = await window.kawakaze.getMemory();
+  const memPromise = window.kawakaze.getMemory({ includeRetired: memShowRetired }).catch(() => null);
+  const evPromise = (window.kawakaze && window.kawakaze.getEvolve)
+    ? window.kawakaze.getEvolve().catch(() => null)
+    : Promise.resolve(null);
+  const [mRes, eRes] = await Promise.all([memPromise, evPromise]);
+  if (mRes) memData = mRes;
+  if (eRes) evolveData = eRes;
   renderMemory();
 });
 $('memClose').addEventListener('click', () => $('memMask').classList.remove('open'));
 $('memMask').addEventListener('click', (e) => {
   if (e.target === $('memMask')) $('memMask').classList.remove('open');
 });
-document.querySelectorAll('.tab').forEach((btn) => {
+
+async function refreshMaintPanel() {
+  const box = $('maintStatusBox');
+  if (!box || !window.kawakaze || !window.kawakaze.getSpaceState) return;
+  box.textContent = '读取空间状态中…';
+  try {
+    const r = await window.kawakaze.getSpaceState();
+    if (!r || !r.ok || !r.state) {
+      box.textContent = '读取失败：' + ((r && r.error) || '未知错误');
+      return;
+    }
+    const st = r.state.status || {};
+    const rooms = r.state.rooms || {};
+    const roomName = (rooms[st.current_location] && rooms[st.current_location].name) || st.current_location;
+    const inv = (r.state.inventory || []).map((i) => `${esc(i.name)}×${esc(i.count)}`).join('、') || '空';
+    const tl = (r.state.daily_timeline || []).slice(-6).reverse()
+      .map((t) => `· [${esc(t.ts)}] ${esc(t.text)}`).join('<br>') || '暂无今日流水';
+    const pts = (r.state.pending_tasks || []).map((t) => {
+      const when = t.mode === 'scheduled' && t.run_at ? `定时 ${String(t.run_at).slice(5, 16)}` : '看心情';
+      return `· ${esc(t.action)}（${esc(when)}）`;
+    }).join('<br>') || '暂无待兑现约定';
+    const ig = r.image_gen || {};
+    const igLine = ig.on
+      ? `${esc(ig.mode)} / ${esc(ig.model || '未填')}（今日主动发图 ${esc(ig.today_used || 0)}/${esc(ig.daily_limit || 0)}）`
+      : '已关闭';
+    const w = r.weather || {};
+    const wLine = w.desc ? `${esc(w.city || '')} ${esc(w.desc)} ${Math.round(w.temp || 0)}°C` : '暂无缓存';
+    box.innerHTML =
+      `<strong>当前位置：</strong>${esc(roomName)}（${esc(st.interacting_object_id || '无')}）<br>` +
+      `<strong>当前动作：</strong>${esc(st.current_action || '')}<br>` +
+      `<strong>数值：</strong>精力 ${Math.round(st.energy || 0)} · 饱腹 ${Math.round(st.hunger || 0)} · 清洁 ${Math.round(st.cleanliness || 0)} · 心情 ${esc(st.mood || '')} · 零花钱 ${Number(st.wallet_balance || 0).toFixed(1)}<br>` +
+      `<strong>背包：</strong>${inv}<br>` +
+      `<strong>主动发图：</strong>${igLine}<br>` +
+      `<strong>当前天气：</strong>${wLine}` +
+      `<div class="card-sub" style="margin-top:6px"><strong>待兑现约定：</strong><br>${pts}</div>` +
+      `<div class="card-sub" style="margin-top:6px"><strong>最近空间流水：</strong><br>${tl}</div>`;
+  } catch (err) {
+    box.textContent = '读取异常';
+  }
+}
+
+if ($('maintSvgBtn')) {
+  $('maintSvgBtn').addEventListener('click', async () => {
+    if (!window.kawakaze || !window.kawakaze.testSpaceSvg) return;
+    $('maintSvgBtn').disabled = true;
+    const prev = $('maintSvgPreview');
+    if (prev) prev.textContent = '生成手账 SVG 中…';
+    try {
+      const r = await window.kawakaze.testSpaceSvg();
+      if (r && r.ok && r.filename && prev) {
+        const src = '/local-image/' + encodeURIComponent(r.filename);
+        prev.innerHTML = '';
+        const img = document.createElement('img');
+        img.className = 'chat-img';
+        img.src = src;
+        img.alt = '房间 SVG 预览';
+        img.addEventListener('click', () => openLightbox(src));
+        prev.appendChild(img);
+        showToast('已生成房间 SVG：' + r.filename);
+      } else if (prev) {
+        prev.textContent = '生成失败：' + ((r && r.error) || '未知');
+      }
+    } finally {
+      $('maintSvgBtn').disabled = false;
+    }
+  });
+}
+
+if ($('maintBtn')) {
+  $('maintBtn').addEventListener('click', () => {
+    $('maintMask').classList.add('open');
+    refreshContextInspector();
+    refreshMaintPanel();
+  });
+}
+if ($('inspRefreshBtn')) {
+  $('inspRefreshBtn').addEventListener('click', refreshContextInspector);
+}
+if ($('maintTabs')) {
+  $('maintTabs').querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('maintTabs').querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const mtab = btn.dataset.mtab;
+      if ($('maintInspectorPane')) $('maintInspectorPane').style.display = mtab === 'inspector' ? '' : 'none';
+      if ($('maintSpacePane')) $('maintSpacePane').style.display = mtab === 'space' ? '' : 'none';
+      if (mtab === 'inspector') refreshContextInspector();
+      else refreshMaintPanel();
+    });
+  });
+}
+if ($('maintClose')) {
+  $('maintClose').addEventListener('click', () => $('maintMask').classList.remove('open'));
+}
+if ($('maintMask')) {
+  $('maintMask').addEventListener('click', (e) => {
+    if (e.target === $('maintMask')) $('maintMask').classList.remove('open');
+  });
+}
+if ($('maintRefreshBtn')) {
+  $('maintRefreshBtn').addEventListener('click', refreshMaintPanel);
+}
+if ($('maintStepBtn')) {
+  $('maintStepBtn').addEventListener('click', async () => {
+    if (!window.kawakaze || !window.kawakaze.stepSpaceNow) return;
+    $('maintStepBtn').disabled = true;
+    try {
+      const r = await window.kawakaze.stepSpaceNow();
+      if (r && r.ok && r.prop) {
+        showToast('已触发空间道具：' + (r.prop.item_name || ''));
+      } else {
+        showToast('推进失败');
+      }
+      await refreshMaintPanel();
+    } finally {
+      $('maintStepBtn').disabled = false;
+    }
+  });
+}
+document.querySelectorAll('#memMask .tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     curTab = btn.dataset.tab;
-    renderMemory();
+    if (curTab === 'evolve' && !evolveData && !evolveLoading) {
+      fetchEvolveData(false);
+    } else {
+      renderMemory();
+    }
   });
 });
 
@@ -1564,11 +2729,52 @@ document.querySelectorAll('.tab').forEach((btn) => {
 if (stageBtn) {
   stageBtn.addEventListener('click', () => applyStageVisibility(!stageOn, true));
 }
+if (modelSwitchBtn) {
+  modelSwitchBtn.addEventListener('click', () => {
+    const nextMode = stageModelMode === 'inp' ? 'cubism' : 'inp';
+    setStageModel(nextMode, { expandIfClosed: true, persist: true });
+  });
+}
 if (petBtn) {
   petBtn.addEventListener('click', async () => {
     const on = await window.kawakaze.togglePet();
     updatePetButton(on);
   });
+}
+function updateRoomButton(on) {
+  if (!roomBtn) return;
+  roomBtn.textContent = on ? '小屋：开' : '小屋';
+  roomBtn.classList.toggle('on', !!on);
+}
+if (roomBtn) {
+  roomBtn.addEventListener('click', async () => {
+    const on = await window.kawakaze.toggleRoom();
+    updateRoomButton(on);
+  });
+}
+const gameBtn = $('gameBtn');
+function updateGameButton(running) {
+  if (!gameBtn) return;
+  gameBtn.textContent = running ? '游戏：开' : '游戏';
+  gameBtn.classList.toggle('on', !!running);
+}
+if (gameBtn) {
+  gameBtn.addEventListener('click', async () => {
+    if (window.kawakaze && window.kawakaze.toggleGame) {
+      await window.kawakaze.toggleGame();
+    }
+  });
+}
+if (window.kawakaze && window.kawakaze.getGamesStatus) {
+  window.kawakaze.getGamesStatus().then((r) => {
+    if (!r || !r.ok) return;
+    const anyRun = (typeof r.any_running === 'boolean')
+      ? r.any_running
+      : (Array.isArray(r.plugins)
+          ? r.plugins.some((p) => p && p.running)
+          : Object.values(r.games || {}).some((g) => g && g.running));
+    updateGameButton(!!anyRun);
+  }).catch(() => {});
 }
 $('minBtn').addEventListener('click', () => window.kawakaze.minimize());
 $('closeBtn').addEventListener('click', () => window.kawakaze.requestClose());
@@ -1636,6 +2842,8 @@ window.addEventListener('keydown', (e) => {
       return;
     }
     $('memMask').classList.remove('open');
+    if ($('memConfirmMask')) $('memConfirmMask').classList.remove('open');
+    if ($('maintMask')) $('maintMask').classList.remove('open');
     $('closeMask').classList.remove('open');
     if (hasKey) $('keyMask').classList.remove('open');
   }
@@ -1644,11 +2852,15 @@ window.addEventListener('keydown', (e) => {
 /* ---- 启动握手 ---- */
 window.kawakaze.onEvent(handleDaemonEvent);
 window.kawakaze.onPetStatus(updatePetButton);
+if (window.kawakaze.onRoomStatus) window.kawakaze.onRoomStatus(updateRoomButton);
 window.kawakaze.onAskClose(() => $('closeMask').classList.add('open'));
 window.kawakaze.getInit().then((res) => {
   if (res && res.init) {
     applyInit(res.init);
     syncStageState(res.init);
   }
-  if (res) updatePetButton(res.petOn);
+  if (res) {
+    updatePetButton(res.petOn);
+    updateRoomButton(res.roomOn);
+  }
 });

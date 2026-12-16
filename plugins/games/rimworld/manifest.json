@@ -1,0 +1,33 @@
+{
+  "id": "rimworld",
+  "name": "RimWorld（环世界）",
+  "version": "2.0.0",
+  "description": "通过 RimWorldMCP (9877) 接入环世界存档，支持陪玩直控与全权自主游玩。",
+  "entry": "adapter.py",
+  "modes": [
+    { "id": "copilot", "label": "陪玩直控" },
+    { "id": "auto", "label": "自主游玩" }
+  ],
+  "default_config": {
+    "url": "http://127.0.0.1:9877",
+    "mode": "copilot",
+    "auto_interval_sec": 40
+  },
+  "config_fields": [
+    {
+      "key": "auto_interval_sec",
+      "label": "间隔(秒)",
+      "type": "number",
+      "min": 15,
+      "max": 300,
+      "width": "62px"
+    },
+    {
+      "key": "url",
+      "label": "MCP地址",
+      "type": "text",
+      "placeholder": "http://127.0.0.1:9877"
+    }
+  ],
+  "chat_placeholder": "指挥江风玩环世界：如「看看殖民者状态」「先把游戏暂停」…"
+}

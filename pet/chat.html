@@ -350,6 +350,10 @@ html, body {
   border-radius: 10px; cursor: zoom-in; object-fit: cover;
   border: 1px solid rgba(42, 72, 92, 0.10);
 }
+.chat-img[src$=".svg"] {
+  width: 240px; max-width: 100%; max-height: 200px; height: auto;
+  object-fit: contain; background: #fdfaf2;
+}
 .chat-img + .chat-caption { margin-top: 6px; }
 .drop-overlay {
   position: fixed; inset: 0; z-index: 70; display: none;
@@ -423,7 +427,7 @@ html, body {
 }
 .drawer-mask.open { display: flex; }
 .drawer {
-  width: 86%; max-width: 400px; height: 100%;
+  width: 86%; max-width: 468px; height: 100%;
   background: #eaf5fa; box-shadow: -6px 0 24px rgba(24, 42, 54, 0.18);
   display: flex; flex-direction: column;
 }
@@ -437,8 +441,8 @@ html, body {
   border-bottom: 1px solid var(--line);
 }
 .tab {
-  flex: 1 1 auto; min-width: 0; border: none; border-radius: 8px; padding: 6px 5px;
-  font-size: 11.5px; white-space: nowrap;
+  flex: 1 1 auto; min-width: 0; border: none; border-radius: 8px; padding: 6px 4px;
+  font-size: 11px; white-space: nowrap;
   background: transparent; color: var(--sub); cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
@@ -579,6 +583,118 @@ html, body {
   color: var(--sub); font-size: 12.5px; line-height: 1.65;
 }
 
+/* 关系札记标签页 */
+.evolve-bar {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 8px; padding: 10px 12px;
+  background: linear-gradient(180deg, #f8fdff 0%, #eef7fb 100%);
+  border: 1px solid rgba(127, 174, 200, 0.34);
+  border-radius: 11px;
+  box-shadow: 0 2px 8px rgba(34, 61, 79, 0.05);
+}
+.evolve-meta {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1;
+}
+.evolve-meta-top {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+}
+.evolve-imp-label {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+}
+.evolve-trend-pill {
+  font-size: 10.5px; line-height: 1.3; padding: 1px 8px; border-radius: 999px;
+  background: rgba(184, 216, 232, 0.42); color: #365a70;
+  border: 1px solid rgba(127, 174, 200, 0.32);
+  white-space: nowrap;
+}
+.evolve-updated {
+  font-size: 11px; color: var(--sub); line-height: 1.4;
+}
+.evolve-actions {
+  display: flex; align-items: center; gap: 5px; flex-shrink: 0;
+}
+.evolve-btn {
+  border: 1px solid rgba(42, 72, 92, 0.16);
+  background: rgba(244, 251, 254, 0.92); color: var(--ink);
+  border-radius: 8px; padding: 4px 9px; font-size: 11px;
+  cursor: pointer; white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+}
+.evolve-btn:hover {
+  background: var(--btn); color: #fff; border-color: transparent;
+}
+.evolve-btn.primary {
+  background: var(--btn); color: #fff; border-color: transparent;
+}
+.evolve-btn.primary:hover { background: var(--btn-hover); }
+.evolve-btn:disabled { opacity: 0.5; cursor: default; }
+.evolve-section {
+  background: var(--bubble-her); border: 1px solid var(--line);
+  border-radius: 11px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.evolve-sec-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding-bottom: 5px; border-bottom: 1px solid rgba(42, 72, 92, 0.08);
+}
+.evolve-sec-title {
+  font-size: 12px; font-weight: 600; color: var(--ink); letter-spacing: 0.2px;
+}
+.evolve-sec-count {
+  font-size: 10.5px; color: var(--sub);
+}
+.evolve-stance {
+  font-size: 12.5px; line-height: 1.58; color: var(--ink);
+  white-space: pre-wrap; word-break: break-word;
+}
+.evolve-nicks {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px;
+}
+.evolve-nick-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11.5px; color: var(--ink);
+  background: rgba(184, 216, 232, 0.34);
+  border: 1px solid rgba(127, 174, 200, 0.34);
+  border-radius: 999px; padding: 2px 7px 2px 10px;
+}
+.evolve-item {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 8px; padding: 6px 8px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(42, 72, 92, 0.06);
+}
+.evolve-item-main {
+  flex: 1; min-width: 0;
+}
+.evolve-item-text {
+  font-size: 12.5px; line-height: 1.5; color: var(--ink);
+  word-break: break-word;
+}
+.evolve-item-sub {
+  font-size: 11px; line-height: 1.45; color: var(--sub);
+  margin-top: 2px; word-break: break-word;
+}
+.evolve-del-btn {
+  border: none; background: transparent; color: var(--sub);
+  border-radius: 6px; padding: 1px 5px; font-size: 13px; line-height: 1.2;
+  cursor: pointer; flex-shrink: 0; opacity: 0.72;
+  transition: background 0.15s, color 0.15s, opacity 0.15s;
+}
+.evolve-del-btn:hover {
+  background: rgba(217, 107, 107, 0.14); color: #b95a36; opacity: 1;
+}
+.evolve-del-btn:disabled { opacity: 0.35; cursor: default; }
+.evolve-nick-chip .evolve-del-btn {
+  padding: 0 3px; font-size: 12px; border-radius: 999px;
+}
+.evolve-empty {
+  text-align: center; padding: 18px 14px;
+  color: var(--sub); font-size: 12.5px; line-height: 1.65;
+}
+.evolve-sec-empty {
+  font-size: 11.5px; color: var(--sub); opacity: 0.85; padding: 2px 0;
+}
+
 /* 弹窗（退出选择 / API Key） */
 .modal-mask {
   position: fixed; inset: 0; background: rgba(24, 42, 54, 0.34);
@@ -629,6 +745,61 @@ html, body {
   pointer-events: none; transition: opacity 0.2s; z-index: 90;
 }
 .toast.show { opacity: 1; }
+/* Phase 4：记忆管理台操作栏 + 透视镜 + API 状态中心 */
+.mem-toolbar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 6px 14px; font-size: 12px; color: #5b6d7c;
+  border-bottom: 1px solid rgba(25, 55, 75, 0.08); background: rgba(255,255,255,0.45);
+}
+.mem-ops { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.mem-btn {
+  border: 1px solid rgba(35, 78, 106, 0.22); background: rgba(255,255,255,0.85);
+  color: #2d4d63; font-size: 11px; padding: 2px 8px; border-radius: 6px; cursor: pointer;
+}
+.mem-btn:hover { background: #eef6fb; }
+.mem-btn.pinned { background: #fff4d6; border-color: #e0b44c; color: #8a5d00; font-weight: 600; }
+.mem-btn.danger { color: #b93a3a; border-color: rgba(185, 58, 58, 0.28); }
+.mem-btn.danger:hover { background: #fff0f0; }
+.mem-rev-box {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(240, 246, 250, 0.85); border: 1px solid rgba(35, 78, 106, 0.12);
+  font-size: 11.5px; line-height: 1.55; color: #3d5263;
+}
+.tag-pin {
+  display: inline-block; padding: 1px 6px; border-radius: 999px;
+  background: #fff4d6; color: #946200; font-size: 10.5px; font-weight: 600;
+}
+.tag-tier {
+  display: inline-block; padding: 1px 6px; border-radius: 999px;
+  background: rgba(58, 128, 166, 0.12); color: #245a78; font-size: 10.5px;
+}
+.insp-turn-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.insp-sec {
+  margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.82); border: 1px solid rgba(35, 78, 106, 0.12);
+  font-size: 12px; line-height: 1.55;
+}
+.insp-sec h4 { font-size: 12px; color: #214e6b; margin-bottom: 4px; }
+.prov-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 12px;
+}
+.prov-card {
+  padding: 8px 10px; border-radius: 10px;
+  background: rgba(242, 248, 252, 0.9); border: 1px solid rgba(35, 78, 106, 0.14);
+  font-size: 11.5px; line-height: 1.45;
+}
+.prov-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; color: #224358; }
+.prov-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px;
+  background: #c8cdd2; vertical-align: middle;
+}
+.prov-dot.ok { background: #38b26a; box-shadow: 0 0 0 2px rgba(56, 178, 106, 0.22); }
+.prov-dot.off { background: #d68b38; }
+.prov-sub { color: #5b7285; font-size: 11px; margin-top: 3px; word-break: break-all; }
+.prov-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.bf-prog { font-size: 11px; color: #2b6485; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -641,8 +812,12 @@ html, body {
       </div>
       <div class="actions">
         <button class="tbtn on" id="stageBtn" title="展开/收起左侧 Live2D 立绘">立绘：开</button>
+        <button class="tbtn" id="modelSwitchBtn" title="切换 Live2D 模型（原版 / 自制）">模型：原版</button>
         <button class="tbtn" id="petBtn" title="开关桌面 Q 版桌宠">桌宠</button>
+        <button class="tbtn" id="roomBtn" title="打开/关闭独立 2.5D 江风的小屋">小屋</button>
+        <button class="tbtn" id="gameBtn" title="打开/关闭独立游戏陪玩窗（RimWorld）">游戏</button>
         <button class="tbtn" id="memBtn" title="查看画像与记忆库">记忆</button>
+        <button class="tbtn" id="maintBtn" style="display:none" title="开发者检修工具">检修</button>
         <button class="wbtn" id="minBtn" title="最小化">─</button>
         <button class="wbtn close" id="closeBtn" title="关闭">✕</button>
       </div>
@@ -663,7 +838,7 @@ html, body {
         <canvas id="skyCanvas"></canvas>
         <div class="stage-aura"></div>
         <div class="stage-aura-2"></div>
-        <iframe id="stageFrame" src="index.html?embedded=1" title="江风 Live2D 立绘" allowtransparency="true"></iframe>
+        <iframe id="stageFrame" src="about:blank" title="江风 Live2D 立绘" allowtransparency="true"></iframe>
         <div class="stage-fade"></div>
         <button class="weather-badge" id="weatherBadge" type="button" title="左键试看不同时间与天气 / 右键立即刷新当地天气"></button>
         <div class="stage-hint">轻点狐耳试试</div>
@@ -720,8 +895,74 @@ html, body {
       <button class="tab" data-tab="solitary">独处</button>
       <button class="tab" data-tab="interests">小兴趣</button>
       <button class="tab" data-tab="diary">日记</button>
+      <button class="tab" data-tab="evolve">关系札记</button>
+    </div>
+    <div class="mem-toolbar" id="memToolbar">
+      <span id="memToolbarHint">支持编辑、钉选、软退役及查看原话出处与修改历史</span>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+        <input type="checkbox" id="memShowRetiredChk">
+        <span>查看已退役</span>
+      </label>
     </div>
     <div class="drawer-body" id="memBody"></div>
+  </div>
+</div>
+
+<!-- 开发者检修抽屉（仅源码态 + dev_tools=true 可见；内置空间状态 + 本轮大脑透视镜） -->
+<div class="drawer-mask" id="maintMask">
+  <div class="drawer">
+    <div class="drawer-head">
+      <strong>开发者检修与大脑透视镜</strong>
+      <button class="wbtn" id="maintClose">✕</button>
+    </div>
+    <div class="tabs" id="maintTabs">
+      <button class="tab active" data-mtab="inspector">大脑透视镜（最近15轮）</button>
+      <button class="tab" data-mtab="space">空间与系统检修</button>
+    </div>
+    <div class="drawer-body" id="maintBody">
+      <div id="maintInspectorPane">
+        <div class="card" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+          <span style="font-size:12px;color:#4a6070;">按轮次检视最近 15 轮脱敏上下文快照（soul 已脱敏）</span>
+          <button class="tbtn" id="inspRefreshBtn" type="button">刷新快照</button>
+        </div>
+        <div id="inspContent" class="card">加载中…</div>
+      </div>
+      <div id="maintSpacePane" style="display:none;">
+        <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button class="tbtn on" id="maintStepBtn" type="button">推进空间活动（弹桌宠贴纸）</button>
+          <button class="tbtn" id="maintSvgBtn" type="button">测试房间 SVG 画图</button>
+          <button class="tbtn" id="maintRefreshBtn" type="button">刷新空间状态</button>
+        </div>
+        <div id="maintSvgPreview" style="margin-top:6px;"></div>
+        <div id="maintStatusBox" class="card">加载中…</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 记忆严格确认弹窗（编辑 / 软退役前必填修改原因，留痕 profile_revisions） -->
+<div class="modal-mask" id="memConfirmMask">
+  <div class="modal">
+    <h3 id="memConfirmTitle">确认修改</h3>
+    <p id="memConfirmDesc">请确认变更内容并填写修改原因（将写入审计留痕，永不删除原始对话）。</p>
+    <div id="memConfirmEditWrap" style="display:none;">
+      <label class="field-label" for="memConfirmVal"><span>新内容</span></label>
+      <textarea id="memConfirmVal" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid rgba(35,78,106,0.22);font-size:12.5px;font-family:inherit;margin-bottom:8px;"></textarea>
+      <div id="memConfirmFeelWrap" style="display:none;">
+        <label class="field-label" for="memConfirmFeel"><span>当时感受（可选）</span></label>
+        <input id="memConfirmFeel" type="text" placeholder="留空则保持原样或清空" style="margin-bottom:8px;">
+      </div>
+    </div>
+    <label class="field-label" for="memConfirmReason">
+      <span>修改 / 退役原因</span>
+      <span class="badge-req">必填</span>
+    </label>
+    <input id="memConfirmReason" type="text" placeholder="例如：记错日期了 / 事实已变更 / 脑补误记" autocomplete="off">
+    <div class="modal-err" id="memConfirmErr"></div>
+    <div class="modal-btns">
+      <button class="tbtn" id="memConfirmCancel" type="button">取消</button>
+      <button class="tbtn on" id="memConfirmOk" type="button">确认执行</button>
+    </div>
   </div>
 </div>
 
@@ -737,11 +978,15 @@ html, body {
   </div>
 </div>
 
-<!-- API Key 配置弹窗 -->
+<!-- API 设置与多通道连通性状态中心 -->
 <div class="modal-mask" id="keyMask">
-  <div class="modal">
-    <h3>配置 API Key</h3>
+  <div class="modal" style="max-width:520px;width:92%;">
+    <h3>API 设置 · 多通道连通性状态中心</h3>
     <p>所有密钥仅保存在本机并用 Windows 账户 DPAPI 加密，不会上传到任何第三方。</p>
+    <div class="prov-grid" id="provStatusGrid">
+      <div class="prov-card">加载通道状态中…</div>
+    </div>
+    <div class="bf-prog" id="embedBackfillStatus" style="display:none;"></div>
     <label class="field-label" for="keyInp">
       <span>DeepSeek API Key</span>
       <span class="badge-req">必填</span>
@@ -749,7 +994,7 @@ html, body {
     <input id="keyInp" type="password" placeholder="sk-...（必填，用于对话与记忆）" autocomplete="off">
     <label class="field-label" for="visionKeyInp">
       <span>火山方舟 API Key</span>
-      <span class="badge-opt" id="visionStatusTag">选填 · 看图</span>
+      <span class="badge-opt" id="visionStatusTag">选填 · 看图与向量</span>
     </label>
     <input id="visionKeyInp" type="password" placeholder="ark-...（选填，不填则禁用看图）" autocomplete="off">
     <div class="field-hint">不填火山 API Key 将自动禁用看图功能，纯文字聊天与桌宠不受影响；之后随时可点底部「API 设置」补填。</div>
@@ -768,6 +1013,8 @@ html, body {
 <div class="drop-overlay" id="dropOverlay">松手把图片发给江风</div>
 <div class="lightbox" id="lightbox"><img id="lightboxImg" alt=""></div>
 <div class="toast" id="toast"></div>
+<script>document.addEventListener('dragover',function(e){e.preventDefault();});document.addEventListener('drop',function(e){e.preventDefault();});</script>
+<script src="state_store.js"></script>
 <script src="chat.js"></script>
 </body>
 </html>

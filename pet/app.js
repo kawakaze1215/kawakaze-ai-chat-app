@@ -33,9 +33,17 @@ const app = new PIXI.Application({
 app.ticker.maxFPS = 60;
 document.body.appendChild(app.view);
 
-// WebGL 上下文丢失自愈（显卡切换/驱动重置/覆盖层冲突时防止变全透明幽灵窗）
+// WebGL 上下文丢失自愈（显卡切换/驱动重置/覆盖层冲突时防止变全透明幽灵窗，60s 内最多重载 3 次）
 app.view.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
+  try {
+    const key = 'kawakaze_webgl_reloads';
+    const now = Date.now();
+    const list = JSON.parse(sessionStorage.getItem(key) || '[]').filter((t) => (now - t) < 60000);
+    if (list.length >= 3) return;
+    list.push(now);
+    sessionStorage.setItem(key, JSON.stringify(list));
+  } catch (_err) {}
   setTimeout(() => { try { location.reload(); } catch (_err) {} }, 600);
 });
 
@@ -565,10 +573,12 @@ let _meas = null;
 let _hitMask = null;
 function measureRender() {
   if (_meas) return _meas;
+  if (!model) return null;
+  let rt = null;
+  const oldS = model.scale.x, oldSY = model.scale.y, oldX = model.x, oldY = model.y;
   try {
     const S0 = _MEAS_S0, BW = _MEAS_BW, BH = _MEAS_BH;
-    const rt = PIXI.RenderTexture.create({ width: BW, height: BH });
-    const oldS = model.scale.x, oldX = model.x, oldY = model.y;
+    rt = PIXI.RenderTexture.create({ width: BW, height: BH });
     model.scale.set(S0);
     model.x = BW / 2;
     model.y = BH / 2;
@@ -605,10 +615,6 @@ function measureRender() {
       }
     }
     _hitMask = mask;
-    model.scale.set(oldS);
-    model.x = oldX;
-    model.y = oldY;
-    rt.destroy(true);
     if (maxX < 0) return null;
     _meas = {
       x: (minX - BW / 2) / S0,
@@ -619,6 +625,15 @@ function measureRender() {
     return _meas;
   } catch (e) {
     return null;
+  } finally {
+    try {
+      model.scale.set(oldS, oldSY);
+      model.x = oldX;
+      model.y = oldY;
+    } catch (_e) {}
+    if (rt) {
+      try { rt.destroy(true); } catch (_e) {}
+    }
   }
 }
 
@@ -634,6 +649,14 @@ function isOpaqueAt(cx, cy) {
   if (!_hitMask) return true;
   const pt = clientToModelLocal(cx, cy);
   if (!pt) return true;
+  // 轻量包围盒粗筛：落在模型真实包围盒之外直接判定透明
+  if (_meas) {
+    const pad = 40;
+    if (pt.lx < _meas.x - pad || pt.lx > _meas.x + _meas.w + pad ||
+        pt.ly < _meas.y - pad || pt.ly > _meas.y + _meas.h + pad) {
+      return false;
+    }
+  }
   const rx = pt.lx * _MEAS_S0 + _MEAS_BW / 2;
   const ry = pt.ly * _MEAS_S0 + _MEAS_BH / 2;
   const hx = Math.floor(rx / (_MEAS_BW / _HIT_N));
@@ -662,17 +685,36 @@ function isOverInteractiveUI(cx, cy) {
   return false;
 }
 
+let _lastPassX = null, _lastPassY = null, _lastPassInside = null, _lastIgnoreMouse = null;
+function setHostIgnoreMouse(ignore) {
+  const next = !!ignore;
+  if (next === _lastIgnoreMouse) return;
+  _lastIgnoreMouse = next;
+  try { window.__host.setIgnoreMouse(next); } catch (_e) {}
+}
+
 function updateMousePassThrough(cx, cy, inside) {
   if (!window.__host || !window.__host.setIgnoreMouse) return;
-  if (dragging) { window.__host.setIgnoreMouse(false); return; }
+  if (dragging) { setHostIgnoreMouse(false); return; }
   const bar = document.getElementById('inputbar');
   if (bar && bar.classList.contains('open')) {
-    window.__host.setIgnoreMouse(false);
+    setHostIgnoreMouse(false);
     return;
   }
-  if (!inside) { window.__host.setIgnoreMouse(false); return; }
+  if (!inside) {
+    _lastPassInside = false;
+    setHostIgnoreMouse(false);
+    return;
+  }
+  // 光标未移动且状态未变时跳过重复命中采样
+  if (_lastPassInside === true && cx === _lastPassX && cy === _lastPassY && _lastIgnoreMouse !== null) {
+    return;
+  }
+  _lastPassX = cx;
+  _lastPassY = cy;
+  _lastPassInside = true;
   const hit = isOverInteractiveUI(cx, cy) || isOpaqueAt(cx, cy);
-  window.__host.setIgnoreMouse(!hit);
+  setHostIgnoreMouse(!hit);
 }
 
 if (hasGlobalCursor) {
@@ -996,6 +1038,7 @@ function initChatUI() {
   });
 
   function openBar() {
+    setHostIgnoreMouse(false);
     bar.classList.add('open');
     zone.style.display = 'none';
     setTimeout(() => input.focus(), 30);
@@ -1019,6 +1062,7 @@ function initChatUI() {
   zone.addEventListener('click', openBar);
   document.getElementById('chatsend').addEventListener('click', send);
   input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') send();
     else if (e.key === 'Escape') closeBar();
   });
@@ -1044,6 +1088,28 @@ window.onPetMsg = (text, msgSeq, secs, skipLip) => {
   _bubbleTimer = setTimeout(() => b.classList.remove('show'),
                             Math.max(3, (secs || 12)) * 1000);
 };
+
+/* ---- 结构化宿主指令分发（Wave 5 #13） ---- */
+const _ALLOWED_HOST_CMDS = new Set([
+  'setEmotion', 'setTalking', 'resetLip', 'pushLipChunk', 'setSleeping',
+  'triggerPeekGlance', 'onPetMsg', 'clearUnreadFold', 'showProp', 'hideProp',
+]);
+if (!EMBEDDED && window.__host && window.__host.onHostCmd) {
+  window.__host.onHostCmd((msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const cmd = String(msg.cmd || '');
+    if (!_ALLOWED_HOST_CMDS.has(cmd)) return;
+    const fn = window[cmd];
+    if (typeof fn === 'function') {
+      try {
+        fn.apply(window, Array.isArray(msg.args) ? msg.args : []);
+      } catch (_e) {}
+    }
+  });
+}
+
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
 
 /* ---- 嵌入舞台宿主桥（仅 ?embedded=1 时接收父窗 chat.js 实时指令 + 省电暂停） ---- */
 if (EMBEDDED) {
